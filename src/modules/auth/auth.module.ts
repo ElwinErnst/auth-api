@@ -9,6 +9,7 @@ import { TenantsModule } from '../tenants/tenants.module';
 import { UsersModule } from '../users/users.module';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
+import { JwksController } from './jwks.controller';
 import { JwtAccessStrategy } from './jwt-access.strategy';
 import { PasswordService } from './password.service';
 import { TokenService } from './token.service';
@@ -24,7 +25,7 @@ import { TokenService } from './token.service';
     SessionAnomalyModule,
     AuditModule,
   ],
-  controllers: [AuthController],
+  controllers: [AuthController, JwksController],
   providers: [AuthService, TokenService, PasswordService, JwtAccessStrategy],
   exports: [AuthService, TokenService, PasswordService],
 })
