@@ -14,13 +14,14 @@ export class JwtAccessStrategy extends PassportStrategy(
     const jwt = configService.get<JwtConfig>('jwt')!;
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
-      secretOrKey: jwt.accessSecret,
+      secretOrKey: jwt.publicKey,
       issuer: jwt.issuer,
       audience: jwt.audience,
       ignoreExpiration: false,
       // Pin the algorithm so a token can't be presented under a different
-      // (e.g. "none") alg. HS256 is the only algorithm we issue with.
-      algorithms: ['HS256'],
+      // (e.g. "none" or a symmetric alg verified against the public key) alg.
+      // Access tokens are signed RS256 and verified with the public key.
+      algorithms: ['RS256'],
     });
   }
 
