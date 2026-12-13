@@ -1,0 +1,67 @@
+# Render Blueprint del auth-api (Sytadel) — deploy vía Docker.
+# Repo: github.com/ElwinErnst/auth-api (rama feat/rs256-jwks).
+#
+# En Render → New → Blueprint → este repo. Las variables `sync: false` son
+# secretos: se cargan en el dashboard (ver el checklist que te pasé).
+# Planes `free` para probar (la Postgres free caduca ~90d, el web se duerme).
+
+databases:
+  - name: auth-db
+    databaseName: auth
+    user: auth
+    plan: free
+    region: oregon
+
+services:
+  - type: web
+    name: sytadel-auth-api
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    region: oregon
+    plan: free
+    # El Dockerfile arranca con `yarn start:prod`; acá corremos las migraciones
+    # TypeORM antes (el data-source no las corre al boot).
+    dockerCommand: sh -c "yarn migration:run && yarn start:prod"
+    envVars:
+      - key: NODE_ENV
+        value: production
+      # --- DB (desde la Postgres de Render) ---
+      - key: DB_HOST
+        fromDatabase: { name: auth-db, property: host }
+      - key: DB_PORT
+        fromDatabase: { name: auth-db, property: port }
+      - key: DB_USER
+        fromDatabase: { name: auth-db, property: user }
+      - key: DB_PASS
+        fromDatabase: { name: auth-db, property: password }
+      - key: DB_NAME
+        fromDatabase: { name: auth-db, property: database }
+      # --- JWT / RS256 (claves RSA: generalas y pegalas, ver checklist) ---
+      - key: AUTH_JWT_ISSUER
+        value: auth
+      - key: AUTH_JWT_AUDIENCE
+        value: zerotrust-api
+      - key: AUTH_JWT_PRIVATE_KEY
+        sync: false
+      - key: AUTH_JWT_PUBLIC_KEY
+        sync: false
+      - key: AUTH_JWT_KID
+        sync: false
+      - key: AUTH_JWT_ACCESS_SECRET
+        sync: false
+      - key: AUTH_JWT_REFRESH_SECRET
+        sync: false
+      # --- CORS: el origen del frontend del CRM (login desde el browser) ---
+      - key: AUTH_CORS_ORIGINS
+        sync: false
+      # --- Secretos internos / provisioning ---
+      - key: AUTH_INTERNAL_SERVICE_SECRET
+        sync: false
+      - key: AUTH_INTERNAL_HMAC_SECRET
+        sync: false
+      - key: AUTH_PROVISIONING_SECRET_ENCRYPTION_KEY
+        sync: false
+      # --- Seed inicial: `true` crea el tenant/usuarios DEMO. Para prod real,
+      # ponelo en `false` y creá el tenant de Unión Uruguaya + usuarios. ---
+      - key: AUTH_BOOTSTRAP_DEMO_DATA
+        value: "true"
