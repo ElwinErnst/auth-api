@@ -49,7 +49,9 @@ export class TokenService {
     };
 
     return this.jwtService.signAsync(payload, {
-      secret: this.jwtConfig.accessSecret,
+      privateKey: this.jwtConfig.privateKey,
+      algorithm: 'RS256',
+      keyid: this.jwtConfig.kid,
       issuer: this.jwtConfig.issuer,
       audience: this.jwtConfig.audience,
       expiresIn: this.jwtConfig.accessExpiresIn as never,
@@ -102,7 +104,8 @@ export class TokenService {
       const payload = await this.jwtService.verifyAsync<AccessTokenPayload>(
         token,
         {
-          secret: this.jwtConfig.accessSecret,
+          publicKey: this.jwtConfig.publicKey,
+          algorithms: ['RS256'],
           issuer: this.jwtConfig.issuer,
           audience: this.jwtConfig.audience,
         },

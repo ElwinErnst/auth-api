@@ -5,4 +5,7 @@ export type JwtConfig = {
   refreshSecret: string;
   accessExpiresIn: string;
   refreshExpiresIn: string;
+  privateKey: string;
+  publicKey: string;
+  kid: string;
 };
