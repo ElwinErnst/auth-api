@@ -9,6 +9,7 @@
     "start:dev": "nest start --watch",
     "start:debug": "nest start --debug --watch",
     "start:prod": "node dist/main",
+    "deploy:start": "npm run migration:run && npm run start:prod",
     "lint": "eslint \"{src,test}/**/*.ts\" --fix",
     "format": "prettier --write \"src/**/*.ts\"",
     "seed:demo": "cross-env AUTH_BOOTSTRAP_DEMO_DATA=true nest start",
