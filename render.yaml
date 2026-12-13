@@ -19,9 +19,11 @@ services:
     dockerfilePath: ./Dockerfile
     region: oregon
     plan: free
-    # El Dockerfile arranca con `yarn start:prod`; acá corremos las migraciones
-    # TypeORM antes (el data-source no las corre al boot).
-    dockerCommand: sh -c "yarn migration:run && yarn start:prod"
+    # El Dockerfile arranca con `yarn start:prod`; acá usamos el script
+    # `deploy:start` (corre migraciones TypeORM y después arranca). El `&&` vive
+    # dentro del script de npm — el dockerCommand queda un comando simple, porque
+    # Render no parsea bien los operadores de shell en esta línea.
+    dockerCommand: npm run deploy:start
     envVars:
       - key: NODE_ENV
         value: production
