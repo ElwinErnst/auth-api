@@ -63,6 +63,12 @@ services:
         sync: false
       - key: AUTH_PROVISIONING_SECRET_ENCRYPTION_KEY
         sync: false
+      # --- Billing-metering: requeridos al boot aunque no uses billing-api.
+      # Cualquier valor random no vacío sirve (no tienen que matchear nada). ---
+      - key: BILLING_INTERNAL_SERVICE_SECRET
+        sync: false
+      - key: BILLING_INTERNAL_HMAC_SECRET
+        sync: false
       # --- Seed inicial: `true` crea el tenant/usuarios DEMO. Para prod real,
       # ponelo en `false` y creá el tenant de Unión Uruguaya + usuarios. ---
       - key: AUTH_BOOTSTRAP_DEMO_DATA
