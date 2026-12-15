@@ -1,0 +1,271 @@
+import { UnauthorizedException } from '@nestjs/common';
+import { AuthService } from './auth.service';
+
+type Mocked<T> = { [K in keyof T]: jest.Mock };
+
+describe('AuthService', () => {
+  const user = {
+    id: 'user-1',
+    email: 'a@b.com',
+    isActive: true,
+    passwordHash: 'hash',
+  };
+  const tenant = { id: 'tenant-1', slug: 'acme', isActive: true };
+  const membership = { tenantId: 'tenant-1', role: 'OWNER', tenant };
+  const tokenPair = {
+    accessToken: 'access',
+    refreshToken: 'refresh-token',
+    accessTokenExpiresIn: 900,
+    refreshTokenExpiresIn: 604800,
+  };
+
+  let usersService: Mocked<{ findByEmailWithMemberships: unknown }>;
+  let tenantsService: Mocked<{ findBySlug: unknown; findById: unknown }>;
+  let membershipsService: Mocked<{ findActiveMembership: unknown }>;
+  let sessionsService: Mocked<{
+    createEmpty: unknown;
+    updateRefreshToken: unknown;
+    findActiveById: unknown;
+    findById: unknown;
+    isExpired: unknown;
+    assertRefreshTokenMatch: unknown;
+    revokeWithReplacement: unknown;
+    revokeFamily: unknown;
+  }>;
+  let passwordService: Mocked<{ verify: unknown; dummyVerify: unknown }>;
+  let tokenService: Mocked<{
+    buildRefreshExpiryDate: unknown;
+    generateTokenPair: unknown;
+    verifyRefreshToken: unknown;
+  }>;
+  let anomalyService: Mocked<{ analyze: unknown }>;
+  let auditService: Mocked<{ emit: unknown }>;
+  let service: AuthService;
+
+  beforeEach(() => {
+    usersService = {
+      findByEmailWithMemberships: jest.fn().mockResolvedValue(user),
+    };
+    tenantsService = {
+      findBySlug: jest.fn().mockResolvedValue(tenant),
+      findById: jest.fn().mockResolvedValue(tenant),
+    };
+    membershipsService = {
+      findActiveMembership: jest.fn().mockResolvedValue(membership),
+    };
+    sessionsService = {
+      createEmpty: jest.fn().mockResolvedValue({ id: 'session-1' }),
+      updateRefreshToken: jest.fn().mockResolvedValue(undefined),
+      findActiveById: jest.fn(),
+      findById: jest.fn(),
+      isExpired: jest.fn().mockReturnValue(false),
+      assertRefreshTokenMatch: jest.fn().mockResolvedValue(undefined),
+      revokeWithReplacement: jest.fn().mockResolvedValue(undefined),
+      revokeFamily: jest.fn().mockResolvedValue(undefined),
+    };
+    passwordService = {
+      verify: jest.fn().mockResolvedValue(true),
+      dummyVerify: jest.fn().mockResolvedValue(undefined),
+    };
+    tokenService = {
+      buildRefreshExpiryDate: jest.fn().mockReturnValue(new Date()),
+      generateTokenPair: jest.fn().mockResolvedValue(tokenPair),
+      verifyRefreshToken: jest.fn(),
+    };
+    anomalyService = { analyze: jest.fn().mockResolvedValue({}) };
+    auditService = { emit: jest.fn().mockResolvedValue(undefined) };
+
+    service = new AuthService(
+      usersService as never,
+      tenantsService as never,
+      {} as never,
+      membershipsService as never,
+      sessionsService as never,
+      passwordService as never,
+      tokenService as never,
+      anomalyService as never,
+      auditService as never,
+    );
+  });
+
+  describe('login', () => {
+    it('authenticates and issues a first-party session with the default audience', async () => {
+      const result = await service.login(
+        { email: 'a@b.com', password: 'secret1', tenantSlug: 'acme' },
+        { ip: '1.2.3.4', userAgent: 'ua' },
+      );
+
+      expect(result).toBe(tokenPair);
+      expect(tokenService.generateTokenPair).toHaveBeenCalledWith({
+        userId: 'user-1',
+        tenantId: 'tenant-1',
+        roles: ['OWNER'],
+        sessionId: 'session-1',
+      });
+      expect(anomalyService.analyze).toHaveBeenCalledWith(
+        expect.objectContaining({ loginKind: 'password', ip: '1.2.3.4' }),
+      );
+      expect(auditService.emit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'AUTH_LOGIN',
+          resourceId: 'session-1',
+        }),
+      );
+    });
+
+    it('pays a dummy bcrypt verification for unknown emails', async () => {
+      usersService.findByEmailWithMemberships.mockResolvedValue(null);
+
+      await expect(
+        service.login({
+          email: 'x@b.com',
+          password: 'secret1',
+          tenantSlug: 'acme',
+        }),
+      ).rejects.toThrow(UnauthorizedException);
+      expect(passwordService.dummyVerify).toHaveBeenCalled();
+      expect(sessionsService.createEmpty).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('authenticate', () => {
+    it('returns user, membership and tenant without issuing a session', async () => {
+      const principal = await service.authenticate({
+        email: 'a@b.com',
+        password: 'secret1',
+        tenantId: 'tenant-1',
+      });
+
+      expect(principal).toEqual({ user, membership, tenant });
+      expect(sessionsService.createEmpty).not.toHaveBeenCalled();
+    });
+
+    it('rejects an inactive tenant for non-owners', async () => {
+      membershipsService.findActiveMembership.mockResolvedValue({
+        ...membership,
+        role: 'MEMBER',
+        tenant: { ...tenant, isActive: false },
+      });
+
+      await expect(
+        service.authenticate({
+          email: 'a@b.com',
+          password: 'secret1',
+          tenantId: 'tenant-1',
+        }),
+      ).rejects.toThrow('Tenant is inactive');
+    });
+
+    it('rejects a request without tenant', async () => {
+      await expect(
+        service.authenticate({ email: 'a@b.com', password: 'secret1' }),
+      ).rejects.toThrow('Tenant is required');
+    });
+  });
+
+  describe('issueSession', () => {
+    it('forwards audience, issuer, client and scope and records the given audit action', async () => {
+      const result = await service.issueSession({
+        userId: 'user-1',
+        tenantId: 'tenant-1',
+        role: 'MEMBER',
+        loginKind: 'password',
+        audience: 'crm-mcp',
+        issuer: 'https://auth.example.com',
+        clientId: 'client-1',
+        scope: 'crm.read',
+        auditAction: 'OAUTH_TOKEN_ISSUED',
+        auditDetail: { clientId: 'client-1' },
+      });
+
+      expect(result).toEqual({ tokenPair, sessionId: 'session-1' });
+      expect(tokenService.generateTokenPair).toHaveBeenCalledWith({
+        userId: 'user-1',
+        tenantId: 'tenant-1',
+        roles: ['MEMBER'],
+        sessionId: 'session-1',
+        audience: 'crm-mcp',
+        issuer: 'https://auth.example.com',
+        clientId: 'client-1',
+        scope: 'crm.read',
+      });
+      expect(sessionsService.updateRefreshToken).toHaveBeenCalledWith(
+        'session-1',
+        'refresh-token',
+      );
+      expect(auditService.emit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'OAUTH_TOKEN_ISSUED',
+          detail: expect.objectContaining({ clientId: 'client-1' }) as unknown,
+        }),
+      );
+    });
+  });
+
+  describe('refresh', () => {
+    const activeSession = {
+      id: 'session-1',
+      userId: 'user-1',
+      tenantId: 'tenant-1',
+      familyId: 'family-1',
+      userAgent: 'ua',
+      ip: '1.2.3.4',
+    };
+
+    beforeEach(() => {
+      sessionsService.findActiveById.mockResolvedValue(activeSession);
+      sessionsService.createEmpty.mockResolvedValue({
+        ...activeSession,
+        id: 'session-2',
+      });
+    });
+
+    it('keeps the default audience for first-party refresh tokens', async () => {
+      tokenService.verifyRefreshToken.mockResolvedValue({
+        sub: 'user-1',
+        sid: 'session-1',
+        tid: 'tenant-1',
+        type: 'refresh',
+      });
+
+      await service.refresh({ refreshToken: 'refresh-token' });
+
+      expect(tokenService.generateTokenPair).toHaveBeenCalledWith({
+        userId: 'user-1',
+        tenantId: 'tenant-1',
+        roles: ['OWNER'],
+        sessionId: 'session-2',
+      });
+    });
+
+    it('preserves the OAuth client, audience and issuer across rotation', async () => {
+      tokenService.verifyRefreshToken.mockResolvedValue({
+        sub: 'user-1',
+        sid: 'session-1',
+        tid: 'tenant-1',
+        type: 'refresh',
+        oauth: {
+          clientId: 'client-1',
+          audience: 'crm-mcp',
+          issuer: 'https://auth.example.com',
+          scope: null,
+        },
+      });
+
+      await service.refresh({ refreshToken: 'refresh-token' });
+
+      expect(tokenService.generateTokenPair).toHaveBeenCalledWith(
+        expect.objectContaining({
+          audience: 'crm-mcp',
+          issuer: 'https://auth.example.com',
+          clientId: 'client-1',
+        }),
+      );
+      expect(sessionsService.revokeWithReplacement).toHaveBeenCalledWith(
+        'session-1',
+        'session-2',
+        'rotated',
+      );
+    });
+  });
+});

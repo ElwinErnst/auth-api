@@ -4,7 +4,10 @@ import { JwtService } from '@nestjs/jwt';
 import { durationToMilliseconds } from '../../common/utils/duration.util';
 import { AccessTokenPayload } from './types/access-token-payload.type';
 import type { JwtConfig } from './types/jwt-config.type';
-import { RefreshTokenPayload } from './types/refresh-token-payload.type';
+import type {
+  RefreshTokenOAuthClaims,
+  RefreshTokenPayload,
+} from './types/refresh-token-payload.type';
 import { TokenPair } from './types/token-pair.type';
 
 @Injectable()
@@ -28,6 +31,9 @@ export class TokenService {
     serviceAccountId?: string;
     environmentId?: string;
     scopes?: string[];
+    clientId?: string;
+    audience?: string;
+    issuer?: string;
   }): Promise<string> {
     const payload: AccessTokenPayload = {
       sub: params.userId,
@@ -45,6 +51,7 @@ export class TokenService {
         ? {}
         : { environmentId: params.environmentId }),
       ...(params.scopes == null ? {} : { scopes: params.scopes }),
+      ...(params.clientId == null ? {} : { clientId: params.clientId }),
       type: 'access',
     };
 
@@ -52,8 +59,8 @@ export class TokenService {
       privateKey: this.jwtConfig.privateKey,
       algorithm: 'RS256',
       keyid: this.jwtConfig.kid,
-      issuer: this.jwtConfig.issuer,
-      audience: this.jwtConfig.audience,
+      issuer: params.issuer ?? this.jwtConfig.issuer,
+      audience: params.audience ?? this.jwtConfig.audience,
       expiresIn: this.jwtConfig.accessExpiresIn as never,
     });
   }
@@ -62,12 +69,14 @@ export class TokenService {
     userId: string;
     tenantId: string;
     sessionId: string;
+    oauth?: RefreshTokenOAuthClaims;
   }): Promise<string> {
     const payload: RefreshTokenPayload = {
       sub: params.userId,
       sid: params.sessionId,
       tid: params.tenantId,
       type: 'refresh',
+      ...(params.oauth == null ? {} : { oauth: params.oauth }),
     };
 
     return this.jwtService.signAsync(payload, {
@@ -83,12 +92,40 @@ export class TokenService {
     tenantId: string;
     roles: string[];
     sessionId: string;
+    /** Access-token audience. Defaults to the configured audience. */
+    audience?: string;
+    /** Access-token issuer. Defaults to the configured issuer. */
+    issuer?: string;
+    /** OAuth client id; when set the refresh token carries the OAuth claims. */
+    clientId?: string;
+    /** Space-delimited OAuth scope (exposed as `scopes` in the access token). */
+    scope?: string | null;
   }): Promise<TokenPair> {
-    const accessToken = await this.signAccessToken(params);
+    const scopes = params.scope ? params.scope.split(' ') : undefined;
+    const accessToken = await this.signAccessToken({
+      userId: params.userId,
+      tenantId: params.tenantId,
+      roles: params.roles,
+      sessionId: params.sessionId,
+      ...(params.audience == null ? {} : { audience: params.audience }),
+      ...(params.issuer == null ? {} : { issuer: params.issuer }),
+      ...(params.clientId == null ? {} : { clientId: params.clientId }),
+      ...(params.clientId == null || scopes == null ? {} : { scopes }),
+    });
     const refreshToken = await this.signRefreshToken({
       userId: params.userId,
       tenantId: params.tenantId,
       sessionId: params.sessionId,
+      ...(params.clientId == null
+        ? {}
+        : {
+            oauth: {
+              clientId: params.clientId,
+              audience: params.audience ?? this.jwtConfig.audience,
+              issuer: params.issuer ?? this.jwtConfig.issuer,
+              scope: params.scope ?? null,
+            },
+          }),
     });
 
     return {

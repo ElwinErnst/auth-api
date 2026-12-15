@@ -102,4 +102,48 @@ describe('TokenService (RS256 access tokens)', () => {
       'Invalid access token',
     );
   });
+
+  describe('audience override (OAuth clients)', () => {
+    it('keeps the configured audience and no OAuth claims by default', async () => {
+      const pair = await service.generateTokenPair(signParams);
+
+      const access = jwt.decode(pair.accessToken) as jwt.JwtPayload;
+      expect(access.aud).toBe('zerotrust-api');
+      expect(access.clientId).toBeUndefined();
+
+      const refresh = await service.verifyRefreshToken(pair.refreshToken);
+      expect(refresh.oauth).toBeUndefined();
+    });
+
+    it('signs the access token for the given audience/issuer and binds the refresh token to the client', async () => {
+      const pair = await service.generateTokenPair({
+        ...signParams,
+        audience: 'crm-mcp',
+        issuer: 'https://auth.example.com',
+        clientId: 'client-1',
+        scope: 'crm.read',
+      });
+
+      const access = jwt.verify(pair.accessToken, jwtConfig.publicKey, {
+        algorithms: ['RS256'],
+        audience: 'crm-mcp',
+        issuer: 'https://auth.example.com',
+      }) as jwt.JwtPayload;
+      expect(access.clientId).toBe('client-1');
+      expect(access.scopes).toEqual(['crm.read']);
+
+      // First-party verification (zerotrust-api audience) must reject it.
+      await expect(service.verifyAccessToken(pair.accessToken)).rejects.toThrow(
+        'Invalid access token',
+      );
+
+      const refresh = await service.verifyRefreshToken(pair.refreshToken);
+      expect(refresh.oauth).toEqual({
+        clientId: 'client-1',
+        audience: 'crm-mcp',
+        issuer: 'https://auth.example.com',
+        scope: 'crm.read',
+      });
+    });
+  });
 });
