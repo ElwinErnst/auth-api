@@ -15,6 +15,7 @@ import webauthnConfig from './config/webauthn.config';
 import anomalyClassifierConfig from './config/anomaly-classifier.config';
 import accessReviewConfig from './config/access-review.config';
 import accessRequestConfig from './config/access-request.config';
+import oauthConfig from './config/oauth.config';
 import { AuthModule } from './modules/auth/auth.module';
 import { UsersModule } from './modules/users/users.module';
 import { TenantsModule } from './modules/tenants/tenants.module';
@@ -47,6 +48,7 @@ import { TenantAccessReview } from './modules/access-review/entities/tenant-acce
 import { ReplayModule } from './common/replay/replay.module';
 import { OrganizationsModule } from './modules/organizations/organizations.module';
 import { ProvisioningModule } from './modules/provisioning/provisioning.module';
+import { OAuthModule } from './modules/oauth/oauth.module';
 
 @Module({
   imports: [
@@ -62,6 +64,7 @@ import { ProvisioningModule } from './modules/provisioning/provisioning.module';
         anomalyClassifierConfig,
         accessReviewConfig,
         accessRequestConfig,
+        oauthConfig,
       ],
     }),
     ScheduleModule.forRoot(),
@@ -123,6 +126,7 @@ import { ProvisioningModule } from './modules/provisioning/provisioning.module';
     ReplayModule,
     OrganizationsModule,
     ProvisioningModule,
+    OAuthModule,
 
     // Per-IP rate limiting (300 req/min default, tunable via env). Uses the
     // real client IP thanks to `trust proxy` set in main.ts.
