@@ -59,7 +59,8 @@ describe('OAuth authorization server (e2e)', () => {
     if (app) await app.close();
   });
 
-  const http = () => request(app.getHttpServer());
+  const http = () =>
+    request(app.getHttpServer() as Parameters<typeof request>[0]);
 
   async function registerClient(): Promise<string> {
     const response = await http()
@@ -109,7 +110,7 @@ describe('OAuth authorization server (e2e)', () => {
   async function obtainCode(clientId: string, challenge: string) {
     const response = await authorize(clientId, challenge);
     expect(response.status).toBe(303);
-    const location = new URL(response.headers.location as string);
+    const location = new URL(response.headers.location);
     expect(location.origin + location.pathname).toBe(REDIRECT_URI);
     expect(location.searchParams.get('state')).toBe('state-123');
     expect(location.searchParams.get('iss')).toBe(ISSUER);
