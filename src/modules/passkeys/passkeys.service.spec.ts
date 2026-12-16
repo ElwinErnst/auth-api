@@ -24,6 +24,23 @@ describe('PasskeysService WebAuthn invariants', () => {
     createdAt: new Date(),
   };
 
+  // Minimal WebAuthn assertion response. authenticationFinish decodes the
+  // challenge from clientDataJSON to locate the stored challenge by value
+  // (usernameless login resolves the user from the credential, not an email).
+  function authResponse() {
+    return {
+      id: Buffer.from('credential').toString('base64url'),
+      response: {
+        clientDataJSON: Buffer.from(
+          JSON.stringify({
+            type: 'webauthn.get',
+            challenge: challenge.challenge,
+          }),
+        ).toString('base64url'),
+      },
+    };
+  }
+
   function createService() {
     const challengeRepository = {
       delete: jest.fn(),
@@ -223,10 +240,7 @@ describe('PasskeysService WebAuthn invariants', () => {
     );
 
     await expect(
-      service.authenticationFinish(
-        { id: Buffer.from('credential').toString('base64url') } as never,
-        'tenant',
-      ),
+      service.authenticationFinish(authResponse() as never, 'tenant'),
     ).rejects.toThrow('outside the supported range');
     expect(verifyAuthenticationResponse).not.toHaveBeenCalled();
     expect(transactionalChallenges.remove).not.toHaveBeenCalled();
@@ -396,15 +410,60 @@ describe('PasskeysService WebAuthn invariants', () => {
       authenticationInfo: { newCounter: 2 },
     } as never);
 
-    await service.authenticationFinish(
-      { id: Buffer.from('credential').toString('base64url') } as never,
-      'tenant',
-    );
+    await service.authenticationFinish(authResponse() as never, 'tenant');
 
     expect(transactionalPasskeys.findOne).toHaveBeenCalledWith(
       expect.objectContaining({ lock: { mode: 'pessimistic_write' } }),
     );
     expect(events).toEqual(['counter-save', 'challenge-delete']);
     expect(passkey.counter).toBe('2');
+  });
+
+  it('locates the authentication challenge by value, not by user id (usernameless)', async () => {
+    const { service, challengeRepository, passkeyRepository } = createService();
+    const passkey = {
+      id: 'passkey-id',
+      userId: 'user-id',
+      credentialId: Buffer.from('credential'),
+      publicKey: Buffer.from('key'),
+      counter: '1',
+      transports: [],
+    };
+    passkeyRepository.findOne.mockResolvedValue(passkey);
+    const transactionalChallenges = {
+      findOne: jest
+        .fn()
+        .mockResolvedValue({ ...challenge, kind: 'authentication' }),
+      remove: jest.fn(),
+    };
+    const transactionalPasskeys = {
+      findOne: jest.fn().mockResolvedValue(passkey),
+      save: jest.fn().mockImplementation(async (value) => value),
+    };
+    const manager = {
+      query: jest.fn(),
+      getRepository: jest
+        .fn()
+        .mockReturnValueOnce(transactionalChallenges)
+        .mockReturnValueOnce(transactionalPasskeys),
+    };
+    challengeRepository.manager.transaction.mockImplementation(
+      async (work: (manager: unknown) => unknown) => work(manager),
+    );
+    jest.mocked(verifyAuthenticationResponse).mockResolvedValue({
+      verified: true,
+      authenticationInfo: { newCounter: 2 },
+    } as never);
+
+    await service.authenticationFinish(authResponse() as never, 'tenant');
+
+    // The challenge is looked up by its decoded value — never by a user id,
+    // which usernameless begin stored as null.
+    expect(transactionalChallenges.findOne).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { kind: 'authentication', challenge: challenge.challenge },
+        lock: { mode: 'pessimistic_write' },
+      }),
+    );
   });
 });

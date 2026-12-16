@@ -143,9 +143,13 @@ export class PasskeysService {
 
   // ── Authentication ─────────────────────────────────────────────
 
-  async authenticationBegin(email: string, tenantSlug: string) {
+  async authenticationBegin(email: string | undefined, tenantSlug: string) {
     const startedAt = performance.now();
-    const user = await this.usersService.findByEmailWithMemberships(email);
+    // Usernameless: sin email no se resuelve usuario acá; el finish lo saca de
+    // la credencial. Con email se preserva el flujo anterior (mismo challenge).
+    const user = email
+      ? await this.usersService.findByEmailWithMemberships(email)
+      : null;
 
     // Enumeration resistance: return the SAME options shape whether or not the
     // account exists. We deliberately do NOT list the user's registered
@@ -186,9 +190,13 @@ export class PasskeysService {
       where: { credentialId: credentialIdBuf },
     });
     if (!passkey) throw new UnauthorizedException('Unknown passkey');
-    const verifiedPasskey = await this.withChallenge(
+    // El challenge se busca por su valor (viene en la respuesta), no por el
+    // userId: el begin usernameless lo guardó con userId null. Sigue siendo de
+    // un solo uso y con lock (ver withChallengeByValue).
+    const challengeValue = this.extractClientChallenge(response);
+    const verifiedPasskey = await this.withChallengeByValue(
       'authentication',
-      passkey.userId,
+      challengeValue,
       async (stored, manager) => {
         const passkeys = manager.getRepository(UserPasskey);
         const lockedPasskey = await passkeys.findOne({
@@ -373,6 +381,62 @@ export class PasskeysService {
       await challenges.remove(row);
       return result;
     });
+  }
+
+  /**
+   * Como withChallenge pero localiza el challenge por su VALOR (único, aleatorio
+   * de 32 bytes, indexado) en vez de por userId. Habilita el login usernameless:
+   * el begin pudo guardarlo con userId null. Mismas garantías: lock, expiración
+   * y un solo uso.
+   */
+  private async withChallengeByValue<T>(
+    kind: 'registration' | 'authentication',
+    challenge: string,
+    verify: (
+      challenge: WebauthnChallenge,
+      manager: EntityManager,
+    ) => Promise<T>,
+  ): Promise<T> {
+    return this.challenges.manager.transaction(async (manager) => {
+      await manager.query(
+        'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
+        [`${kind}:value:${challenge}`],
+      );
+      const challenges = manager.getRepository(WebauthnChallenge);
+      const row = await challenges.findOne({
+        where: { kind, challenge },
+        order: { createdAt: 'DESC' },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!row) throw new UnauthorizedException('No challenge in progress');
+      if (row.expiresAt.getTime() < Date.now()) {
+        await challenges.remove(row);
+        throw new UnauthorizedException('Challenge expired');
+      }
+      const result = await verify(row, manager);
+      await challenges.remove(row);
+      return result;
+    });
+  }
+
+  /** Extrae el `challenge` (base64url) del `clientDataJSON` de la respuesta. */
+  private extractClientChallenge(
+    response: AuthenticationResponseJSON,
+  ): string {
+    let data: { challenge?: unknown };
+    try {
+      data = JSON.parse(
+        Buffer.from(response.response.clientDataJSON, 'base64url').toString(
+          'utf8',
+        ),
+      ) as { challenge?: unknown };
+    } catch {
+      throw new UnauthorizedException('Invalid client data');
+    }
+    if (typeof data.challenge !== 'string' || data.challenge.length === 0) {
+      throw new UnauthorizedException('Invalid client data');
+    }
+    return data.challenge;
   }
 
   private parseAuthenticatorCounter(value: string): number {

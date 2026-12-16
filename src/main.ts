@@ -1,7 +1,11 @@
 import { ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import helmet from 'helmet';
+import { ConfigService } from '@nestjs/config';
 import { AppModule } from './app.module';
+import type { OAuthConfig } from './config/oauth.config';
+import { buildCorsOptionsDelegate } from './modules/oauth/oauth-cors';
+import { OAUTH_GLOBAL_PREFIX_EXCLUDES } from './modules/oauth/oauth.constants';
 
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule);
@@ -15,10 +19,14 @@ async function bootstrap(): Promise<void> {
   const corsOrigins = process.env.AUTH_CORS_ORIGINS?.split(',')
     .map((origin) => origin.trim())
     .filter(Boolean);
-  app.enableCors({
-    origin: corsOrigins && corsOrigins.length > 0 ? corsOrigins : true,
-    credentials: true,
-  });
+  // The OAuth token/metadata endpoints additionally accept OAUTH_CORS_ORIGINS
+  // (claude.ai by default); every other route keeps the behavior above.
+  app.enableCors(
+    buildCorsOptionsDelegate(
+      corsOrigins ?? null,
+      app.get(ConfigService).get<OAuthConfig>('oauth')!.corsOrigins,
+    ),
+  );
 
   // Trust reverse proxies (docker network, gateway, cloudfront) so that
   // req.ip reflects the real client IP from X-Forwarded-For instead of
@@ -30,7 +38,8 @@ async function bootstrap(): Promise<void> {
     }
   ).set('trust proxy', true);
 
-  app.setGlobalPrefix('api');
+  // RFC 8414 metadata lives at the host root, next to the bare issuer.
+  app.setGlobalPrefix('api', { exclude: OAUTH_GLOBAL_PREFIX_EXCLUDES });
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,

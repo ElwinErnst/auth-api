@@ -13,6 +13,12 @@ import { PasswordService } from './password.service';
 import { TokenService } from './token.service';
 import { TokenPair } from './types/token-pair.type';
 import { AuthMeResponse } from './types/auth-me-response.type';
+import type {
+  AuthContext,
+  AuthenticatedPrincipal,
+  IssuedSession,
+  IssueSessionParams,
+} from './types/auth-session.type';
 
 @Injectable()
 export class AuthService {
@@ -28,10 +34,26 @@ export class AuthService {
     private readonly auditService: AuditService,
   ) {}
 
-  async login(
-    dto: LoginDto,
-    context?: { userAgent?: string | null; ip?: string | null },
-  ): Promise<TokenPair> {
+  async login(dto: LoginDto, context?: AuthContext): Promise<TokenPair> {
+    const { user, membership } = await this.authenticate(dto);
+
+    const { tokenPair } = await this.issueSession({
+      userId: user.id,
+      tenantId: membership.tenantId,
+      role: membership.role,
+      ctx: context,
+      loginKind: 'password',
+    });
+
+    return tokenPair;
+  }
+
+  /**
+   * Verifies credentials, resolves the tenant (by id or slug) and the active
+   * membership, and enforces the inactive-tenant rule. Issues nothing: callers
+   * decide how to mint the session (`login`, the OAuth authorization flow).
+   */
+  async authenticate(dto: LoginDto): Promise<AuthenticatedPrincipal> {
     const user = await this.usersService.findByEmailWithMemberships(dto.email);
 
     if (!user || !user.isActive) {
@@ -87,30 +109,44 @@ export class AuthService {
       throw new UnauthorizedException('Tenant is inactive');
     }
 
+    return { user, membership, tenant };
+  }
+
+  /**
+   * Creates a session for an already-authenticated principal: anomaly
+   * analysis, token pair (optionally for another audience / OAuth client),
+   * refresh-token hash and audit event.
+   */
+  async issueSession(params: IssueSessionParams): Promise<IssuedSession> {
+    const ctx = params.ctx;
     const refreshExpiresAt = this.tokenService.buildRefreshExpiryDate();
 
     const session = await this.sessionsService.createEmpty({
-      userId: user.id,
-      tenantId: membership.tenantId,
+      userId: params.userId,
+      tenantId: params.tenantId,
       expiresAt: refreshExpiresAt,
-      userAgent: context?.userAgent ?? null,
-      ip: context?.ip ?? null,
+      userAgent: ctx?.userAgent ?? null,
+      ip: ctx?.ip ?? null,
     });
 
     await this.anomalyService.analyze({
-      userId: user.id,
-      tenantId: membership.tenantId,
+      userId: params.userId,
+      tenantId: params.tenantId,
       sessionId: session.id,
-      ip: context?.ip ?? null,
-      userAgent: context?.userAgent ?? null,
-      loginKind: 'password',
+      ip: ctx?.ip ?? null,
+      userAgent: ctx?.userAgent ?? null,
+      loginKind: params.loginKind,
     });
 
     const tokenPair = await this.tokenService.generateTokenPair({
-      userId: user.id,
-      tenantId: membership.tenantId,
-      roles: [membership.role],
+      userId: params.userId,
+      tenantId: params.tenantId,
+      roles: [params.role],
       sessionId: session.id,
+      ...(params.audience == null ? {} : { audience: params.audience }),
+      ...(params.issuer == null ? {} : { issuer: params.issuer }),
+      ...(params.clientId == null ? {} : { clientId: params.clientId }),
+      ...(params.scope == null ? {} : { scope: params.scope }),
     });
 
     await this.sessionsService.updateRefreshToken(
@@ -119,29 +155,27 @@ export class AuthService {
     );
 
     await this.auditService.emit({
-      tenantId: membership.tenantId,
+      tenantId: params.tenantId,
       system: 'auth',
       category: 'access',
-      action: 'AUTH_LOGIN',
+      action: params.auditAction ?? 'AUTH_LOGIN',
       actorType: 'user',
-      actorId: user.id,
+      actorId: params.userId,
       resourceType: 'session',
       resourceId: session.id,
       outcome: 'success',
       detail: {
-        role: membership.role,
-        ip: context?.ip ?? null,
-        userAgent: context?.userAgent ?? null,
+        role: params.role,
+        ip: ctx?.ip ?? null,
+        userAgent: ctx?.userAgent ?? null,
+        ...(params.auditDetail ?? {}),
       },
     });
 
-    return tokenPair;
+    return { tokenPair, sessionId: session.id };
   }
 
-  async refresh(
-    dto: RefreshDto,
-    context?: { userAgent?: string | null; ip?: string | null },
-  ): Promise<TokenPair> {
+  async refresh(dto: RefreshDto, context?: AuthContext): Promise<TokenPair> {
     const payload = await this.tokenService.verifyRefreshToken(
       dto.refreshToken,
     );
@@ -233,6 +267,16 @@ export class AuthService {
       tenantId: nextSession.tenantId,
       roles: [membership.role],
       sessionId: nextSession.id,
+      // OAuth-issued families keep their client, audience and issuer across
+      // rotations, so a refresh can never widen them back to the default.
+      ...(payload.oauth == null
+        ? {}
+        : {
+            audience: payload.oauth.audience,
+            issuer: payload.oauth.issuer,
+            clientId: payload.oauth.clientId,
+            scope: payload.oauth.scope,
+          }),
     });
 
     await this.sessionsService.updateRefreshToken(

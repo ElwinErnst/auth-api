@@ -41,6 +41,24 @@ Ver la [arquitectura de la suite](../../README.md).
 - `POST /api/auth/logout-all`
 - `GET  /api/auth/me`
 
+## Servidor de autorización OAuth 2.1 (MCP)
+
+`auth-api` también puede ser el servidor de autorización OAuth 2.1 de un
+servidor MCP remoto (por ejemplo, para conectar Claude al CRM):
+`authorization_code` + PKCE S256, refresh con rotación, registro dinámico de
+clientes (RFC 7591) y metadata (RFC 8414). Los tokens salen con el audience
+del recurso (ej. `crm-mcp`), nunca con `zerotrust-api`.
+
+- `GET  /.well-known/oauth-authorization-server` (sin prefijo `/api`)
+- `POST /api/oauth/register`
+- `GET|POST /api/oauth/authorize`
+- `POST /api/oauth/token`
+
+Variables: `AUTH_PUBLIC_URL`, `OAUTH_RESOURCES`, `OAUTH_DEFAULT_AUDIENCE`,
+`OAUTH_ALLOWED_REDIRECT_URIS`, `OAUTH_CORS_ORIGINS`. Sin `AUTH_PUBLIC_URL`
+(fuera de dev) el servidor OAuth queda deshabilitado. Detalles, cómo conectar
+el servidor MCP y prueba manual en [docs/oauth.md](./docs/oauth.md).
+
 ## Endpoints internos
 
 Pensados para uso server-to-server (protegidos por secreto + HMAC compartido, no para exposición pública):
@@ -87,9 +105,9 @@ Son datos locales, no secretos. No habilitar el bootstrap demo en ningún entorn
 
 ## JWT
 
-- algoritmo: `HS256` (fijado, sin `alg:none`)
+- access token: `RS256` con `kid`, claves públicas en `GET /api/.well-known/jwks.json`
 - issuer: `auth`
-- audience esperada: `zerotrust-api`
+- audience esperada: `zerotrust-api` (los tokens OAuth usan el audience del recurso y `iss = AUTH_PUBLIC_URL`, ver [docs/oauth.md](./docs/oauth.md))
 - access token corto + refresh token rotativo con detección de reuso
 
 ## Base de datos

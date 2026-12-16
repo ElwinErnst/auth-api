@@ -8,5 +8,7 @@ export type AccessTokenPayload = {
   serviceAccountId?: string;
   environmentId?: string;
   scopes?: string[];
+  /** OAuth client the token was issued to (authorization-code flow). */
+  clientId?: string;
   type: 'access';
 };
