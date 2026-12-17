@@ -70,6 +70,10 @@ export class UsersService {
     user.lastName = dto.lastName ?? user.lastName;
     user.isActive = dto.isActive ?? user.isActive;
 
+    if (dto.password !== undefined) {
+      user.passwordHash = await this.passwordService.hash(dto.password);
+    }
+
     return this.usersRepository.save(user);
   }
 
