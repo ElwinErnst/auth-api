@@ -1,12 +1,15 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   ForbiddenException,
   Get,
   Inject,
+  NotFoundException,
   Param,
   Patch,
   Post,
+  Query,
   UseGuards,
   forwardRef,
 } from '@nestjs/common';
@@ -66,11 +69,10 @@ export class UsersController {
       throw new ForbiddenException('You can only access your own user');
     }
 
-    const sharedMembership =
-      await this.membershipsService.findActiveMembership(
-        targetUserId,
-        currentAuth.tenantId,
-      );
+    const sharedMembership = await this.membershipsService.findActiveMembership(
+      targetUserId,
+      currentAuth.tenantId,
+    );
 
     if (!sharedMembership) {
       throw new ForbiddenException('User is not a member of your tenant');
@@ -82,6 +84,30 @@ export class UsersController {
   @Roles('OWNER', 'ADMIN')
   async create(@Body() dto: CreateUserDto) {
     const user = await this.usersService.create(dto);
+    return this.toSafeUser(user);
+  }
+
+  /**
+   * Lookup EXACTO por email, para que un OWNER/ADMIN pueda resolver un usuario
+   * (p. ej. para darle una membership en su tenant). Deliberadamente NO es un
+   * listado: exige `email` y hace match exacto, así no permite enumerar usuarios
+   * ni volcar la base. La existencia + id de un email concreto es la mínima
+   * exposición necesaria para un flujo de alta administrativo.
+   */
+  @Get()
+  @UseGuards(AccessJwtGuard, RolesGuard)
+  @Roles('OWNER', 'ADMIN')
+  async findByEmail(@Query('email') email?: string) {
+    const normalized = email?.trim();
+    if (!normalized) {
+      throw new BadRequestException('El parámetro de query "email" es obligatorio');
+    }
+
+    const user = await this.usersService.findByEmail(normalized);
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
     return this.toSafeUser(user);
   }
 
