@@ -3,13 +3,14 @@
 #
 # En Render → New → Blueprint → este repo. Las variables `sync: false` son
 # secretos: se cargan en el dashboard (ver el checklist que te pasé).
-# Planes `free` para probar (la Postgres free caduca ~90d, el web se duerme).
+# Planes pagos (ver cada `plan:`). NO los bajes a `free`: la Postgres free caduca
+# ~90d y el web se duerme.
 
 databases:
   - name: auth-db
     databaseName: auth
     user: auth
-    plan: free
+    plan: 0.1c-256mb # $6/mo — Postgres de prod (free caduca ~90d)
     region: oregon
 
 services:
@@ -18,7 +19,7 @@ services:
     runtime: docker
     dockerfilePath: ./Dockerfile
     region: oregon
-    plan: free
+    plan: 0.5c-512mb # $7/mo — web de prod (en `free` se duerme)
     # El Dockerfile arranca con `yarn start:prod`; acá usamos el script
     # `deploy:start` (corre migraciones TypeORM y después arranca). El `&&` vive
     # dentro del script de npm — el dockerCommand queda un comando simple, porque
