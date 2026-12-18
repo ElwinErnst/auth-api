@@ -520,6 +520,15 @@ export class IntegrationsService {
   }
 
   /**
+   * BOLA-safe assertion that a ClientApp belongs to the given tenant, for
+   * other modules (e.g. app-access) to reuse instead of re-querying client_apps
+   * and re-implementing the tenant-scoping check. Throws 404 on a mismatch.
+   */
+  async assertClientAppInTenant(tenantId: string, clientAppId: string) {
+    return this.findClientApp(tenantId, clientAppId);
+  }
+
+  /**
    * Idempotently get-or-create a named environment for an application. Safe to
    * call repeatedly: the unique (client_app_id, name) index means a race just
    * re-reads the winner instead of duplicating.
