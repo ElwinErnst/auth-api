@@ -34,6 +34,7 @@ import { InternalServiceGuard } from './common/guards/internal-service.guard';
 import { EntitlementsModule } from './modules/entitlements/entitlements.module';
 import { InternalController } from './modules/internal/internal.controller';
 import { IntegrationsModule } from './modules/integrations/integrations.module';
+import { AppAccessModule } from './modules/app-access/app-access.module';
 import { ClientApp } from './modules/integrations/entities/client-app.entity';
 import { ServiceAccount } from './modules/integrations/entities/service-account.entity';
 import { PasskeysModule } from './modules/passkeys/passkeys.module';
@@ -116,6 +117,7 @@ import { OAuthModule } from './modules/oauth/oauth.module';
     AuditModule,
     EntitlementsModule,
     MembershipsModule,
+    AppAccessModule,
     SessionsModule,
     SessionAnomalyModule,
     IntegrationsModule,
