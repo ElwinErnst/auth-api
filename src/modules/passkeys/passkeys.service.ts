@@ -23,6 +23,7 @@ import { SessionAnomalyService } from '../session-anomaly/session-anomaly.servic
 import { SessionsService } from '../sessions/sessions.service';
 import { TenantsService } from '../tenants/tenants.service';
 import { TokenService } from '../auth/token.service';
+import { AuthService } from '../auth/auth.service';
 import { UsersService } from '../users/users.service';
 import { TokenPair } from '../auth/types/token-pair.type';
 import type { WebauthnConfig } from '../../config/webauthn.config';
@@ -55,6 +56,7 @@ export class PasskeysService {
     private readonly tokenService: TokenService,
     private readonly configService: ConfigService,
     private readonly anomalyService: SessionAnomalyService,
+    private readonly authService: AuthService,
   ) {
     this.webauthn = this.configService.get<WebauthnConfig>('webauthn')!;
   }
@@ -183,6 +185,7 @@ export class PasskeysService {
     response: AuthenticationResponseJSON,
     tenantSlug: string,
     context?: { userAgent?: string | null; ip?: string | null },
+    clientAppId?: string,
   ): Promise<TokenPair> {
     const credentialIdBuf = Buffer.from(response.id, 'base64url');
 
@@ -281,11 +284,17 @@ export class PasskeysService {
       loginKind: 'passkey',
     });
 
+    const audience = await this.authService.resolveAppAudience(
+      tenant.id,
+      clientAppId,
+    );
+
     const tokenPair = await this.tokenService.generateTokenPair({
       userId: passkey.userId,
       tenantId: tenant.id,
       roles: [membership.role],
       sessionId: session.id,
+      ...(audience == null ? {} : { audience }),
     });
 
     await this.sessionsService.updateRefreshToken(

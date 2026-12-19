@@ -40,6 +40,7 @@ describe('AuthService', () => {
   }>;
   let anomalyService: Mocked<{ analyze: unknown }>;
   let auditService: Mocked<{ emit: unknown }>;
+  let clientAppsRepository: Mocked<{ findOne: unknown }>;
   let service: AuthService;
 
   beforeEach(() => {
@@ -74,6 +75,7 @@ describe('AuthService', () => {
     };
     anomalyService = { analyze: jest.fn().mockResolvedValue({}) };
     auditService = { emit: jest.fn().mockResolvedValue(undefined) };
+    clientAppsRepository = { findOne: jest.fn().mockResolvedValue(null) };
 
     service = new AuthService(
       usersService as never,
@@ -85,6 +87,7 @@ describe('AuthService', () => {
       tokenService as never,
       anomalyService as never,
       auditService as never,
+      clientAppsRepository as never,
     );
   });
 
@@ -125,6 +128,63 @@ describe('AuthService', () => {
       ).rejects.toThrow(UnauthorizedException);
       expect(passwordService.dummyVerify).toHaveBeenCalled();
       expect(sessionsService.createEmpty).not.toHaveBeenCalled();
+    });
+
+    it('mints the app audience when logging into an app that has one', async () => {
+      clientAppsRepository.findOne.mockResolvedValue({
+        id: 'app-1',
+        tenantId: 'tenant-1',
+        audience: 'crm-interesados',
+      });
+
+      await service.login({
+        email: 'a@b.com',
+        password: 'secret1',
+        tenantSlug: 'acme',
+        clientAppId: 'app-1',
+      });
+
+      // Scoped by the resolved tenant (BOLA-safe).
+      expect(clientAppsRepository.findOne).toHaveBeenCalledWith({
+        where: { id: 'app-1', tenantId: 'tenant-1' },
+      });
+      expect(tokenService.generateTokenPair).toHaveBeenCalledWith(
+        expect.objectContaining({ audience: 'crm-interesados' }),
+      );
+    });
+
+    it('keeps the default audience when the targeted app has none', async () => {
+      clientAppsRepository.findOne.mockResolvedValue({
+        id: 'app-1',
+        tenantId: 'tenant-1',
+        audience: null,
+      });
+
+      await service.login({
+        email: 'a@b.com',
+        password: 'secret1',
+        tenantSlug: 'acme',
+        clientAppId: 'app-1',
+      });
+
+      expect(tokenService.generateTokenPair).toHaveBeenCalledWith(
+        expect.not.objectContaining({ audience: expect.anything() }),
+      );
+    });
+
+    it('rejects a clientAppId that does not belong to the tenant (no BOLA) and issues nothing', async () => {
+      clientAppsRepository.findOne.mockResolvedValue(null);
+
+      await expect(
+        service.login({
+          email: 'a@b.com',
+          password: 'secret1',
+          tenantSlug: 'acme',
+          clientAppId: 'app-of-another-tenant',
+        }),
+      ).rejects.toThrow(UnauthorizedException);
+      expect(sessionsService.createEmpty).not.toHaveBeenCalled();
+      expect(tokenService.generateTokenPair).not.toHaveBeenCalled();
     });
   });
 
@@ -265,6 +325,26 @@ describe('AuthService', () => {
         'session-1',
         'session-2',
         'rotated',
+      );
+    });
+
+    it('preserves a first-party per-app audience across rotation (no logout on refresh)', async () => {
+      tokenService.verifyRefreshToken.mockResolvedValue({
+        sub: 'user-1',
+        sid: 'session-1',
+        tid: 'tenant-1',
+        type: 'refresh',
+        appAudience: 'crm-interesados',
+      });
+
+      await service.refresh({ refreshToken: 'refresh-token' });
+
+      expect(tokenService.generateTokenPair).toHaveBeenCalledWith(
+        expect.objectContaining({ audience: 'crm-interesados' }),
+      );
+      // Not an OAuth rotation.
+      expect(tokenService.generateTokenPair).toHaveBeenCalledWith(
+        expect.not.objectContaining({ clientId: expect.anything() }),
       );
     });
   });

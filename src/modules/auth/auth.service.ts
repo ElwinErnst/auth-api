@@ -1,4 +1,7 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+import { ClientApp } from '../integrations/entities/client-app.entity';
 import { EntitlementsService } from '../entitlements/entitlements.service';
 import { MembershipsService } from '../memberships/memberships.service';
 import { SessionAnomalyService } from '../session-anomaly/session-anomaly.service';
@@ -32,10 +35,40 @@ export class AuthService {
     private readonly tokenService: TokenService,
     private readonly anomalyService: SessionAnomalyService,
     private readonly auditService: AuditService,
+    @InjectRepository(ClientApp)
+    private readonly clientAppsRepository: Repository<ClientApp>,
   ) {}
+
+  /**
+   * Resolves the access-token audience for a first-party login that targets a
+   * specific app. Scoped by tenant so an app from another tenant is unreachable
+   * (BOLA-safe). Returns undefined when no app is targeted or the app has no
+   * dedicated audience (callers fall back to the default audience). Rejects a
+   * clientAppId that does not belong to the tenant.
+   */
+  async resolveAppAudience(
+    tenantId: string,
+    clientAppId?: string | null,
+  ): Promise<string | undefined> {
+    if (!clientAppId) {
+      return undefined;
+    }
+    const app = await this.clientAppsRepository.findOne({
+      where: { id: clientAppId, tenantId },
+    });
+    if (!app) {
+      throw new UnauthorizedException('Invalid client app for this tenant');
+    }
+    return app.audience ?? undefined;
+  }
 
   async login(dto: LoginDto, context?: AuthContext): Promise<TokenPair> {
     const { user, membership } = await this.authenticate(dto);
+
+    const audience = await this.resolveAppAudience(
+      membership.tenantId,
+      dto.clientAppId,
+    );
 
     const { tokenPair } = await this.issueSession({
       userId: user.id,
@@ -43,6 +76,7 @@ export class AuthService {
       role: membership.role,
       ctx: context,
       loginKind: 'password',
+      ...(audience == null ? {} : { audience }),
     });
 
     return tokenPair;
@@ -277,6 +311,12 @@ export class AuthService {
             clientId: payload.oauth.clientId,
             scope: payload.oauth.scope,
           }),
+      // First-party per-app sessions keep their app audience across rotations
+      // too, so a refresh doesn't revert to the shared default (which the
+      // calling app would then reject).
+      ...(payload.oauth == null && payload.appAudience != null
+        ? { audience: payload.appAudience }
+        : {}),
     });
 
     await this.sessionsService.updateRefreshToken(

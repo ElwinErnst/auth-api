@@ -22,6 +22,7 @@ describe('JwksController', () => {
     jwtConfig = {
       issuer: 'auth',
       audience: 'zerotrust-api',
+      acceptedAudiences: ['zerotrust-api'],
       accessSecret: 'change-me-access-secret',
       refreshSecret: 'change-me-refresh-secret',
       accessExpiresIn: '15m',

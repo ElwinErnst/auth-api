@@ -34,6 +34,14 @@ export class ClientApp {
   @Column({ type: 'text', nullable: true })
   description!: string | null;
 
+  /**
+   * Access-token audience stamped on first-party logins that target this app
+   * (passed as `clientAppId` at login). Null = use the shared first-party
+   * default audience, so apps without a dedicated audience are unaffected.
+   */
+  @Column({ type: 'varchar', length: 255, nullable: true })
+  audience!: string | null;
+
   @Column({ name: 'created_by_user_id', type: 'uuid', nullable: true })
   createdByUserId!: string | null;
 

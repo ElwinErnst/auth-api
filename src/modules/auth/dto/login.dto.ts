@@ -23,4 +23,13 @@ export class LoginDto {
   @ValidateIf((o: LoginDto) => !o.tenantId)
   @IsString()
   tenantSlug?: string;
+
+  /**
+   * App the user is logging into. When set (and the app has a dedicated
+   * audience), the access token is minted for that app's audience instead of
+   * the shared first-party default.
+   */
+  @IsOptional()
+  @IsString()
+  clientAppId?: string;
 }

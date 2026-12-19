@@ -36,6 +36,7 @@ describe('TokenService (RS256 access tokens)', () => {
     jwtConfig = {
       issuer: 'auth',
       audience: 'zerotrust-api',
+      acceptedAudiences: ['zerotrust-api', 'crm-interesados'],
       accessSecret: 'change-me-access-secret',
       refreshSecret: 'change-me-refresh-secret',
       accessExpiresIn: '15m',
@@ -144,6 +145,52 @@ describe('TokenService (RS256 access tokens)', () => {
         issuer: 'https://auth.example.com',
         scope: 'crm.read',
       });
+    });
+  });
+
+  describe('first-party per-app audience (continuity across refresh)', () => {
+    it('stamps the app audience on the access token and carries it on the refresh token (no OAuth)', async () => {
+      const pair = await service.generateTokenPair({
+        ...signParams,
+        audience: 'crm-interesados',
+      });
+
+      const access = jwt.verify(pair.accessToken, jwtConfig.publicKey, {
+        algorithms: ['RS256'],
+        audience: 'crm-interesados',
+        issuer: 'auth',
+      }) as jwt.JwtPayload;
+      expect(access.type).toBe('access');
+
+      const refresh = await service.verifyRefreshToken(pair.refreshToken);
+      // Carried for continuity, but NOT as OAuth claims.
+      expect(refresh.oauth).toBeUndefined();
+      expect(refresh.appAudience).toBe('crm-interesados');
+    });
+
+    it('does not carry an appAudience for a plain default-audience session', async () => {
+      const pair = await service.generateTokenPair(signParams);
+      const refresh = await service.verifyRefreshToken(pair.refreshToken);
+      expect(refresh.appAudience).toBeUndefined();
+    });
+
+    it('verifyAccessToken accepts a registered per-app audience (so /me still works)', async () => {
+      const token = await service.signAccessToken({
+        ...signParams,
+        audience: 'crm-interesados',
+      });
+      const payload = await service.verifyAccessToken(token);
+      expect(payload.sub).toBe('user-123');
+    });
+
+    it('verifyAccessToken rejects an unregistered audience', async () => {
+      const token = await service.signAccessToken({
+        ...signParams,
+        audience: 'not-registered',
+      });
+      await expect(service.verifyAccessToken(token)).rejects.toThrow(
+        'Invalid access token',
+      );
     });
   });
 });
