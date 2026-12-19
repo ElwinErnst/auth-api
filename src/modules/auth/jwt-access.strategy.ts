@@ -16,7 +16,9 @@ export class JwtAccessStrategy extends PassportStrategy(
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
       secretOrKey: jwt.publicKey,
       issuer: jwt.issuer,
-      audience: jwt.audience,
+      // Accept the default first-party audience and every registered per-app
+      // audience, so an app-scoped token can still reach auth-api endpoints.
+      audience: jwt.acceptedAudiences,
       ignoreExpiration: false,
       // Pin the algorithm so a token can't be presented under a different
       // (e.g. "none" or a symmetric alg verified against the public key) alg.

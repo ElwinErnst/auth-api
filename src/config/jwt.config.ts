@@ -55,15 +55,30 @@ function readKeyConfig(): {
   );
 }
 
-export default registerAs('jwt', () => ({
-  issuer: process.env.AUTH_JWT_ISSUER ?? 'auth',
-  audience: process.env.AUTH_JWT_AUDIENCE ?? 'zerotrust-api',
-  accessSecret: readSecret('AUTH_JWT_ACCESS_SECRET', 'change-me-access-secret'),
-  refreshSecret: readSecret(
-    'AUTH_JWT_REFRESH_SECRET',
-    'change-me-refresh-secret',
-  ),
-  accessExpiresIn: process.env.AUTH_JWT_ACCESS_EXPIRES_IN ?? '15m',
-  refreshExpiresIn: process.env.AUTH_JWT_REFRESH_EXPIRES_IN ?? '7d',
-  ...readKeyConfig(),
-}));
+function readAcceptedAudiences(defaultAudience: string): string[] {
+  const extra = (process.env.AUTH_JWT_ADDITIONAL_AUDIENCES ?? '')
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean);
+  return [...new Set([defaultAudience, ...extra])];
+}
+
+export default registerAs('jwt', () => {
+  const audience = process.env.AUTH_JWT_AUDIENCE ?? 'zerotrust-api';
+  return {
+    issuer: process.env.AUTH_JWT_ISSUER ?? 'auth',
+    audience,
+    acceptedAudiences: readAcceptedAudiences(audience),
+    accessSecret: readSecret(
+      'AUTH_JWT_ACCESS_SECRET',
+      'change-me-access-secret',
+    ),
+    refreshSecret: readSecret(
+      'AUTH_JWT_REFRESH_SECRET',
+      'change-me-refresh-secret',
+    ),
+    accessExpiresIn: process.env.AUTH_JWT_ACCESS_EXPIRES_IN ?? '15m',
+    refreshExpiresIn: process.env.AUTH_JWT_REFRESH_EXPIRES_IN ?? '7d',
+    ...readKeyConfig(),
+  };
+});

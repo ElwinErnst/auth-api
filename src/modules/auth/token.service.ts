@@ -70,6 +70,7 @@ export class TokenService {
     tenantId: string;
     sessionId: string;
     oauth?: RefreshTokenOAuthClaims;
+    appAudience?: string;
   }): Promise<string> {
     const payload: RefreshTokenPayload = {
       sub: params.userId,
@@ -77,6 +78,9 @@ export class TokenService {
       tid: params.tenantId,
       type: 'refresh',
       ...(params.oauth == null ? {} : { oauth: params.oauth }),
+      ...(params.appAudience == null
+        ? {}
+        : { appAudience: params.appAudience }),
     };
 
     return this.jwtService.signAsync(payload, {
@@ -112,6 +116,13 @@ export class TokenService {
       ...(params.clientId == null ? {} : { clientId: params.clientId }),
       ...(params.clientId == null || scopes == null ? {} : { scopes }),
     });
+    // A first-party login that targeted a specific app audience carries it on
+    // the refresh token so rotations keep it; OAuth families use `oauth`
+    // instead. Default-audience sessions carry neither.
+    const isFirstPartyAppAudience =
+      params.clientId == null &&
+      params.audience != null &&
+      params.audience !== this.jwtConfig.audience;
     const refreshToken = await this.signRefreshToken({
       userId: params.userId,
       tenantId: params.tenantId,
@@ -126,6 +137,7 @@ export class TokenService {
               scope: params.scope ?? null,
             },
           }),
+      ...(isFirstPartyAppAudience ? { appAudience: params.audience } : {}),
     });
 
     return {
@@ -144,7 +156,7 @@ export class TokenService {
           publicKey: this.jwtConfig.publicKey,
           algorithms: ['RS256'],
           issuer: this.jwtConfig.issuer,
-          audience: this.jwtConfig.audience,
+          audience: this.jwtConfig.acceptedAudiences,
         },
       );
 
