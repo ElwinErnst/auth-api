@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { ClientApp } from '../integrations/entities/client-app.entity';
 import { EntitlementsModule } from '../entitlements/entitlements.module';
 import { MembershipsModule } from '../memberships/memberships.module';
 import { SessionAnomalyModule } from '../session-anomaly/session-anomaly.module';
@@ -17,6 +19,7 @@ import { TokenService } from './token.service';
 @Module({
   imports: [
     JwtModule.register({}),
+    TypeOrmModule.forFeature([ClientApp]),
     EntitlementsModule,
     UsersModule,
     TenantsModule,

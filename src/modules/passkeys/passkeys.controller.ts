@@ -61,10 +61,12 @@ export class PasskeysController {
     @Headers('user-agent') userAgent?: string,
     @Ip() ip?: string,
   ) {
-    return this.passkeys.authenticationFinish(dto.response, dto.tenantSlug, {
-      userAgent,
-      ip,
-    });
+    return this.passkeys.authenticationFinish(
+      dto.response,
+      dto.tenantSlug,
+      { userAgent, ip },
+      dto.clientAppId,
+    );
   }
 
   // ── Management ─────────────────────────────────────────────────
