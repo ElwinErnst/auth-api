@@ -73,3 +73,33 @@ services:
       # ponelo en `false` y creá el tenant de Unión Uruguaya + usuarios. ---
       - key: AUTH_BOOTSTRAP_DEMO_DATA
         value: "true"
+
+  # --- Cron: backup semanal de la base auth a Cloudflare R2 ---
+  # pg_dump -> gzip -> R2 (S3-compatible). El filesystem del cron es efímero,
+  # así que el dump SOLO persiste porque se sube a R2 (fuera de Render).
+  # OJO: auth-db está en plan free -> sin backups ni PITR de Render y caduca
+  # ~90d; este backup externo es hoy la única red de seguridad de esta base.
+  # Comparte bucket R2 con el backup del CRM (prefijo auth/). Facturación del
+  # cron: por segundo (mínimo ~$1/mes). Ver ops/backup/README.md.
+  - type: cron
+    name: auth-db-backup
+    runtime: docker
+    region: oregon # misma región que auth-db: usa la connection string interna
+    plan: 0.5c-512mb # cron no admite free; el costo real ≈ mínimo por correr segundos
+    schedule: "30 6 * * 1" # lunes 06:30 UTC (03:30 Uruguay)
+    dockerfilePath: ./ops/backup/Dockerfile
+    dockerContext: ./ops/backup
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase: { name: auth-db, property: connectionString }
+      # --- Destino R2 (secretos: se cargan en el dashboard) ---
+      - key: R2_ENDPOINT # https://<ACCOUNT_ID>.r2.cloudflarestorage.com
+        sync: false
+      - key: R2_BUCKET # el mismo bucket del backup del CRM
+        sync: false
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false
+      - key: BACKUP_PREFIX # prefijo de la key en el bucket
+        value: auth
