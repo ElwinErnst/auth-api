@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomUUID } from 'crypto';
@@ -68,6 +68,47 @@ export class OAuthClientsService {
 
   findByClientId(clientId: string): Promise<OAuthClient | null> {
     return this.clients.findOne({ where: { clientId } });
+  }
+
+  /**
+   * Every dynamically-registered OAuth client, oldest first. Dynamic
+   * registration (RFC 7591) is open and tenant-less, so this is a platform-level
+   * listing used by the internal admin cleanup endpoint.
+   */
+  listClients(): Promise<OAuthClient[]> {
+    return this.clients.find({ order: { createdAt: 'ASC' } });
+  }
+
+  /**
+   * Removes a registered OAuth client and records a platform audit event.
+   * Throws NotFound (without auditing) when the client does not exist.
+   */
+  async deleteClient(
+    clientId: string,
+    ctx: { ip?: string | null; userAgent?: string | null } = {},
+  ): Promise<void> {
+    const client = await this.clients.findOne({ where: { clientId } });
+    if (!client) {
+      throw new NotFoundException('OAuth client not found');
+    }
+
+    await this.clients.remove(client);
+
+    await this.auditService.emit({
+      tenantId: PLATFORM_AUDIT_TENANT_ID,
+      system: 'auth',
+      category: 'config',
+      action: 'OAUTH_CLIENT_DELETED',
+      actorType: 'system',
+      resourceType: 'oauth_client',
+      resourceId: clientId,
+      outcome: 'success',
+      detail: {
+        clientName: client.clientName,
+        ip: ctx.ip ?? null,
+        userAgent: ctx.userAgent ?? null,
+      },
+    });
   }
 
   /** RFC 7591 dynamic registration, public clients only. */
