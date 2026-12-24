@@ -13,6 +13,7 @@ import { LoginDto } from './dto/login.dto';
 import { RefreshDto } from './dto/refresh.dto';
 import { LogoutDto } from './dto/logout.dto';
 import { PasswordService } from './password.service';
+import { buildProfileClaims } from './profile-claims.util';
 import { TokenService } from './token.service';
 import { TokenPair } from './types/token-pair.type';
 import { AuthMeResponse } from './types/auth-me-response.type';
@@ -172,11 +173,16 @@ export class AuthService {
       loginKind: params.loginKind,
     });
 
+    const profile = buildProfileClaims(
+      await this.usersService.findById(params.userId),
+    );
     const tokenPair = await this.tokenService.generateTokenPair({
       userId: params.userId,
       tenantId: params.tenantId,
       roles: [params.role],
       sessionId: session.id,
+      name: profile.name,
+      email: profile.email,
       ...(params.audience == null ? {} : { audience: params.audience }),
       ...(params.issuer == null ? {} : { issuer: params.issuer }),
       ...(params.clientId == null ? {} : { clientId: params.clientId }),
@@ -296,11 +302,16 @@ export class AuthService {
       ip: context?.ip ?? currentSession.ip,
     });
 
+    const refreshProfile = buildProfileClaims(
+      await this.usersService.findById(nextSession.userId),
+    );
     const tokenPair = await this.tokenService.generateTokenPair({
       userId: nextSession.userId,
       tenantId: nextSession.tenantId,
       roles: [membership.role],
       sessionId: nextSession.id,
+      name: refreshProfile.name,
+      email: refreshProfile.email,
       // OAuth-issued families keep their client, audience and issuer across
       // rotations, so a refresh can never widen them back to the default.
       ...(payload.oauth == null

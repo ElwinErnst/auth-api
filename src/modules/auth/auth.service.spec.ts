@@ -19,7 +19,10 @@ describe('AuthService', () => {
     refreshTokenExpiresIn: 604800,
   };
 
-  let usersService: Mocked<{ findByEmailWithMemberships: unknown }>;
+  let usersService: Mocked<{
+    findByEmailWithMemberships: unknown;
+    findById: unknown;
+  }>;
   let tenantsService: Mocked<{ findBySlug: unknown; findById: unknown }>;
   let membershipsService: Mocked<{ findActiveMembership: unknown }>;
   let sessionsService: Mocked<{
@@ -46,6 +49,7 @@ describe('AuthService', () => {
   beforeEach(() => {
     usersService = {
       findByEmailWithMemberships: jest.fn().mockResolvedValue(user),
+      findById: jest.fn().mockResolvedValue(user),
     };
     tenantsService = {
       findBySlug: jest.fn().mockResolvedValue(tenant),
@@ -104,6 +108,8 @@ describe('AuthService', () => {
         tenantId: 'tenant-1',
         roles: ['OWNER'],
         sessionId: 'session-1',
+        name: 'a@b.com',
+        email: 'a@b.com',
       });
       expect(anomalyService.analyze).toHaveBeenCalledWith(
         expect.objectContaining({ loginKind: 'password', ip: '1.2.3.4' }),
@@ -244,6 +250,8 @@ describe('AuthService', () => {
         tenantId: 'tenant-1',
         roles: ['MEMBER'],
         sessionId: 'session-1',
+        name: 'a@b.com',
+        email: 'a@b.com',
         audience: 'crm-mcp',
         issuer: 'https://auth.example.com',
         clientId: 'client-1',
@@ -295,6 +303,8 @@ describe('AuthService', () => {
         tenantId: 'tenant-1',
         roles: ['OWNER'],
         sessionId: 'session-2',
+        name: 'a@b.com',
+        email: 'a@b.com',
       });
     });
 

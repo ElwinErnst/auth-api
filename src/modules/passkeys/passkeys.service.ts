@@ -22,6 +22,7 @@ import { MembershipsService } from '../memberships/memberships.service';
 import { SessionAnomalyService } from '../session-anomaly/session-anomaly.service';
 import { SessionsService } from '../sessions/sessions.service';
 import { TenantsService } from '../tenants/tenants.service';
+import { buildProfileClaims } from '../auth/profile-claims.util';
 import { TokenService } from '../auth/token.service';
 import { AuthService } from '../auth/auth.service';
 import { UsersService } from '../users/users.service';
@@ -289,11 +290,16 @@ export class PasskeysService {
       clientAppId,
     );
 
+    const profile = buildProfileClaims(
+      await this.usersService.findById(passkey.userId),
+    );
     const tokenPair = await this.tokenService.generateTokenPair({
       userId: passkey.userId,
       tenantId: tenant.id,
       roles: [membership.role],
       sessionId: session.id,
+      name: profile.name,
+      email: profile.email,
       ...(audience == null ? {} : { audience }),
     });
 

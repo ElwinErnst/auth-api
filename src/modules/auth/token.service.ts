@@ -27,6 +27,8 @@ export class TokenService {
     roles: string[];
     sessionId: string;
     actorType?: 'user' | 'service_account';
+    name?: string;
+    email?: string;
     clientAppId?: string;
     serviceAccountId?: string;
     environmentId?: string;
@@ -41,6 +43,8 @@ export class TokenService {
       roles: params.roles,
       sessionId: params.sessionId,
       actorType: params.actorType ?? 'user',
+      ...(params.name == null ? {} : { name: params.name }),
+      ...(params.email == null ? {} : { email: params.email }),
       ...(params.clientAppId == null
         ? {}
         : { clientAppId: params.clientAppId }),
@@ -96,6 +100,10 @@ export class TokenService {
     tenantId: string;
     roles: string[];
     sessionId: string;
+    /** OIDC profile display name (user tokens only). */
+    name?: string;
+    /** OIDC email claim (user tokens only). */
+    email?: string;
     /** Access-token audience. Defaults to the configured audience. */
     audience?: string;
     /** Access-token issuer. Defaults to the configured issuer. */
@@ -111,6 +119,8 @@ export class TokenService {
       tenantId: params.tenantId,
       roles: params.roles,
       sessionId: params.sessionId,
+      ...(params.name == null ? {} : { name: params.name }),
+      ...(params.email == null ? {} : { email: params.email }),
       ...(params.audience == null ? {} : { audience: params.audience }),
       ...(params.issuer == null ? {} : { issuer: params.issuer }),
       ...(params.clientId == null ? {} : { clientId: params.clientId }),
