@@ -27,6 +27,7 @@ export class TokenService {
     roles: string[];
     sessionId: string;
     actorType?: 'user' | 'service_account';
+    apps?: string[];
     clientAppId?: string;
     serviceAccountId?: string;
     environmentId?: string;
@@ -41,6 +42,7 @@ export class TokenService {
       roles: params.roles,
       sessionId: params.sessionId,
       actorType: params.actorType ?? 'user',
+      ...(params.apps == null ? {} : { apps: params.apps }),
       ...(params.clientAppId == null
         ? {}
         : { clientAppId: params.clientAppId }),
@@ -96,6 +98,8 @@ export class TokenService {
     tenantId: string;
     roles: string[];
     sessionId: string;
+    /** Active ClientApp ids the user may access (default-deny: []). */
+    apps?: string[];
     /** Access-token audience. Defaults to the configured audience. */
     audience?: string;
     /** Access-token issuer. Defaults to the configured issuer. */
@@ -111,6 +115,7 @@ export class TokenService {
       tenantId: params.tenantId,
       roles: params.roles,
       sessionId: params.sessionId,
+      ...(params.apps == null ? {} : { apps: params.apps }),
       ...(params.audience == null ? {} : { audience: params.audience }),
       ...(params.issuer == null ? {} : { issuer: params.issuer }),
       ...(params.clientId == null ? {} : { clientId: params.clientId }),

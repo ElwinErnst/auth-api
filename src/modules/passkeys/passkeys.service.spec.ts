@@ -104,6 +104,7 @@ describe('PasskeysService WebAuthn invariants', () => {
       {
         resolveAppAudience: jest.fn().mockResolvedValue(undefined),
       } as never,
+      { listUserAppIds: jest.fn().mockResolvedValue([]) } as never,
     );
     return {
       service,

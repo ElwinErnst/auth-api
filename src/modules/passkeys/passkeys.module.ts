@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { UsersModule } from '../users/users.module';
+import { AppAccessReaderModule } from '../app-access/app-access-reader.module';
 import { AuthModule } from '../auth/auth.module';
 import { SessionsModule } from '../sessions/sessions.module';
 import { MembershipsModule } from '../memberships/memberships.module';
@@ -15,6 +16,7 @@ import { WebauthnChallenge } from './entities/webauthn-challenge.entity';
   imports: [
     TypeOrmModule.forFeature([UserPasskey, WebauthnChallenge]),
     UsersModule,
+    AppAccessReaderModule,
     AuthModule,
     SessionsModule,
     MembershipsModule,

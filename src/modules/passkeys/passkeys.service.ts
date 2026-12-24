@@ -22,6 +22,7 @@ import { MembershipsService } from '../memberships/memberships.service';
 import { SessionAnomalyService } from '../session-anomaly/session-anomaly.service';
 import { SessionsService } from '../sessions/sessions.service';
 import { TenantsService } from '../tenants/tenants.service';
+import { AppAccessReaderService } from '../app-access/app-access-reader.service';
 import { TokenService } from '../auth/token.service';
 import { AuthService } from '../auth/auth.service';
 import { UsersService } from '../users/users.service';
@@ -57,6 +58,7 @@ export class PasskeysService {
     private readonly configService: ConfigService,
     private readonly anomalyService: SessionAnomalyService,
     private readonly authService: AuthService,
+    private readonly appAccessReader: AppAccessReaderService,
   ) {
     this.webauthn = this.configService.get<WebauthnConfig>('webauthn')!;
   }
@@ -289,11 +291,16 @@ export class PasskeysService {
       clientAppId,
     );
 
+    const apps = await this.appAccessReader.listUserAppIds(
+      tenant.id,
+      passkey.userId,
+    );
     const tokenPair = await this.tokenService.generateTokenPair({
       userId: passkey.userId,
       tenantId: tenant.id,
       roles: [membership.role],
       sessionId: session.id,
+      apps,
       ...(audience == null ? {} : { audience }),
     });
 
