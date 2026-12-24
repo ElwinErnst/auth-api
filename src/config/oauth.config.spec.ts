@@ -69,7 +69,7 @@ describe('parseOAuthConfig', () => {
     ).toThrow('invalid resource');
   });
 
-  it('parses the redirect allowlist and CORS origins', () => {
+  it('parses the redirect allowlist and CORS origins, always keeping the Claude callbacks', () => {
     const config = parseOAuthConfig({
       ...prod,
       OAUTH_ALLOWED_REDIRECT_URIS:
@@ -78,11 +78,28 @@ describe('parseOAuthConfig', () => {
     expect(config.allowedRedirectUris).toEqual([
       'https://claude.ai/api/mcp/auth_callback',
       'http://localhost:6274/cb',
+      'https://claude.com/api/mcp/auth_callback',
     ]);
     expect(config.corsOrigins).toEqual([
       'https://claude.ai',
       'https://claude.com',
     ]);
+  });
+
+  it('merges the Claude MCP callbacks into a custom allowlist so the connector never breaks', () => {
+    const config = parseOAuthConfig({
+      ...prod,
+      OAUTH_ALLOWED_REDIRECT_URIS: 'https://app.example.com/cb',
+    });
+    expect(config.allowedRedirectUris).toEqual([
+      'https://app.example.com/cb',
+      'https://claude.ai/api/mcp/auth_callback',
+      'https://claude.com/api/mcp/auth_callback',
+    ]);
+  });
+
+  it('leaves the allowlist null (scheme-only rules) when none is configured', () => {
+    expect(parseOAuthConfig(prod).allowedRedirectUris).toBeNull();
   });
 });
 

@@ -131,15 +131,22 @@ export function parseOAuthConfig(env: Env): OAuthConfig {
     );
   }
 
-  const allowedRedirectUris = splitList(env.OAUTH_ALLOWED_REDIRECT_URIS);
+  const configuredRedirectUris = splitList(env.OAUTH_ALLOWED_REDIRECT_URIS);
   const corsOrigins = splitList(env.OAUTH_CORS_ORIGINS);
+
+  // The Claude MCP auth callbacks must always be accepted so the connector
+  // keeps working even when a custom allowlist is configured. When no allowlist
+  // is set we keep `null` (scheme-only rules), which already permits them.
+  const allowedRedirectUris =
+    configuredRedirectUris.length > 0
+      ? [...new Set([...configuredRedirectUris, ...OAUTH_CLAUDE_REDIRECT_URIS])]
+      : null;
 
   return {
     publicUrl: parsePublicUrl(env),
     resources,
     defaultAudience,
-    allowedRedirectUris:
-      allowedRedirectUris.length > 0 ? allowedRedirectUris : null,
+    allowedRedirectUris,
     corsOrigins:
       corsOrigins.length > 0 ? corsOrigins : OAUTH_DEFAULT_CORS_ORIGINS,
     codeTtlSeconds: 60,
