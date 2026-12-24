@@ -1,10 +1,12 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { ReplayModule } from '../../common/replay/replay.module';
 import { AuditModule } from '../audit/audit.module';
 import { AuthModule } from '../auth/auth.module';
 import { SessionsModule } from '../sessions/sessions.module';
 import { OAuthAuthorizationCode } from './entities/oauth-authorization-code.entity';
 import { OAuthClient } from './entities/oauth-client.entity';
+import { OAuthAdminController } from './oauth-admin.controller';
 import { OAuthClientsService } from './oauth-clients.service';
 import { OAuthMetadataController } from './oauth-metadata.controller';
 import { OAuthController } from './oauth.controller';
@@ -21,8 +23,13 @@ import { OAuthService } from './oauth.service';
     AuthModule,
     SessionsModule,
     AuditModule,
+    ReplayModule,
   ],
-  controllers: [OAuthController, OAuthMetadataController],
+  controllers: [
+    OAuthController,
+    OAuthMetadataController,
+    OAuthAdminController,
+  ],
   providers: [OAuthService, OAuthClientsService],
 })
 export class OAuthModule {}

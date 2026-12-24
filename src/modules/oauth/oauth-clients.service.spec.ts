@@ -1,3 +1,4 @@
+import { NotFoundException } from '@nestjs/common';
 import { parseOAuthConfig } from '../../config/oauth.config';
 import {
   isAcceptableRedirectUri,
@@ -116,5 +117,60 @@ describe('OAuthClientsService.register', () => {
     expect(error).toMatchObject({ code });
     expect((error as OAuthError).getStatus()).toBe(400);
     expect(repo.save).not.toHaveBeenCalled();
+  });
+});
+
+describe('OAuthClientsService admin (list/delete)', () => {
+  let repo: { find: jest.Mock; findOne: jest.Mock; remove: jest.Mock };
+  let audit: { emit: jest.Mock };
+  let service: OAuthClientsService;
+
+  beforeEach(() => {
+    repo = {
+      find: jest.fn(),
+      findOne: jest.fn(),
+      remove: jest.fn().mockResolvedValue(undefined),
+    };
+    audit = { emit: jest.fn().mockResolvedValue(undefined) };
+    service = new OAuthClientsService(
+      repo as never,
+      audit as never,
+      { get: () => parseOAuthConfig({ NODE_ENV: 'test' }) } as never,
+    );
+  });
+
+  it('lists all registered clients, oldest first', async () => {
+    const clients = [{ clientId: 'c1' }, { clientId: 'c2' }];
+    repo.find.mockResolvedValue(clients);
+
+    await expect(service.listClients()).resolves.toBe(clients);
+    expect(repo.find).toHaveBeenCalledWith({ order: { createdAt: 'ASC' } });
+  });
+
+  it('deletes a client and audits it at the platform level', async () => {
+    const client = { clientId: 'c1', clientName: 'validacion-redirect-claude' };
+    repo.findOne.mockResolvedValue(client);
+
+    await service.deleteClient('c1', { ip: '1.2.3.4', userAgent: 'ua' });
+
+    expect(repo.remove).toHaveBeenCalledWith(client);
+    expect(audit.emit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'OAUTH_CLIENT_DELETED',
+        resourceType: 'oauth_client',
+        resourceId: 'c1',
+        outcome: 'success',
+      }),
+    );
+  });
+
+  it('throws NotFound and neither deletes nor audits when the client is missing', async () => {
+    repo.findOne.mockResolvedValue(null);
+
+    await expect(service.deleteClient('missing')).rejects.toThrow(
+      NotFoundException,
+    );
+    expect(repo.remove).not.toHaveBeenCalled();
+    expect(audit.emit).not.toHaveBeenCalled();
   });
 });
