@@ -4,6 +4,10 @@ export type AccessTokenPayload = {
   roles: string[];
   sessionId: string;
   actorType?: 'user' | 'service_account';
+  /** OIDC profile display name (user tokens only). */
+  name?: string;
+  /** OIDC email claim (user tokens only). */
+  email?: string;
   clientAppId?: string;
   serviceAccountId?: string;
   environmentId?: string;

@@ -104,6 +104,40 @@ describe('TokenService (RS256 access tokens)', () => {
     );
   });
 
+  describe('OIDC profile claims', () => {
+    it('includes name and email in the access token when provided', async () => {
+      const token = await service.signAccessToken({
+        ...signParams,
+        name: 'Ada Lovelace',
+        email: 'ada@example.com',
+      });
+
+      const payload = jwt.decode(token) as jwt.JwtPayload;
+      expect(payload.name).toBe('Ada Lovelace');
+      expect(payload.email).toBe('ada@example.com');
+    });
+
+    it('omits name and email when they are not provided (machine tokens)', async () => {
+      const token = await service.signAccessToken(signParams);
+
+      const payload = jwt.decode(token) as jwt.JwtPayload;
+      expect(payload.name).toBeUndefined();
+      expect(payload.email).toBeUndefined();
+    });
+
+    it('carries the profile claims through generateTokenPair', async () => {
+      const pair = await service.generateTokenPair({
+        ...signParams,
+        name: 'Ada Lovelace',
+        email: 'ada@example.com',
+      });
+
+      const access = jwt.decode(pair.accessToken) as jwt.JwtPayload;
+      expect(access.name).toBe('Ada Lovelace');
+      expect(access.email).toBe('ada@example.com');
+    });
+  });
+
   describe('audience override (OAuth clients)', () => {
     it('keeps the configured audience and no OAuth claims by default', async () => {
       const pair = await service.generateTokenPair(signParams);

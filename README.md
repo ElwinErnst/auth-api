@@ -110,6 +110,26 @@ Son datos locales, no secretos. No habilitar el bootstrap demo en ningún entorn
 - audience esperada: `zerotrust-api` (los tokens OAuth usan el audience del recurso y `iss = AUTH_PUBLIC_URL`, ver [docs/oauth.md](./docs/oauth.md))
 - access token corto + refresh token rotativo con detección de reuso
 
+### Claims del access token
+
+Contrato aditivo (los verificadores deben ignorar claims desconocidos):
+
+| Claim | Tipo | Siempre presente | Descripción |
+| --- | --- | --- | --- |
+| `sub` | string | sí | id del usuario (o service account) |
+| `tenantId` | string | sí | tenant del token |
+| `roles` | string[] | sí | roles del membership |
+| `sessionId` | string | sí | sesión que emitió el token |
+| `actorType` | `user` \| `service_account` | sí | tipo de principal |
+| `name` | string | tokens de usuario | nombre para mostrar (OIDC); cae al email si el usuario no tiene nombre cargado |
+| `email` | string | tokens de usuario | email del usuario (OIDC) |
+| `clientAppId` / `serviceAccountId` / `environmentId` | string | no | contexto de app/entorno cuando aplica |
+| `scopes` | string[] | tokens OAuth / máquina | scopes concedidos |
+| `clientId` | string | tokens OAuth | cliente OAuth al que se emitió |
+| `type` | `access` | sí | discrimina access de refresh |
+
+`name` y `email` (perfil OIDC) permiten a un consumidor resolver `sub` a una identidad legible sin un round-trip al directorio. Son PII en un JWT firmado pero no cifrado: aceptable sobre HTTPS para estos campos. Los tokens de máquina (`service_account`) no llevan perfil.
+
 ## Base de datos
 
 - PostgreSQL + TypeORM
