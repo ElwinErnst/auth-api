@@ -104,6 +104,42 @@ describe('TokenService (RS256 access tokens)', () => {
     );
   });
 
+  describe('apps claim (App Access)', () => {
+    it('stamps the apps the user may access', async () => {
+      const token = await service.signAccessToken({
+        ...signParams,
+        apps: ['app-1', 'app-2'],
+      });
+
+      const payload = jwt.decode(token) as jwt.JwtPayload;
+      expect(payload.apps).toEqual(['app-1', 'app-2']);
+    });
+
+    it('emits an empty apps array (default-deny, not absent)', async () => {
+      const token = await service.signAccessToken({ ...signParams, apps: [] });
+
+      const payload = jwt.decode(token) as jwt.JwtPayload;
+      expect(payload.apps).toEqual([]);
+    });
+
+    it('omits apps entirely for machine tokens that pass none', async () => {
+      const token = await service.signAccessToken(signParams);
+
+      const payload = jwt.decode(token) as jwt.JwtPayload;
+      expect(payload.apps).toBeUndefined();
+    });
+
+    it('carries the apps claim through generateTokenPair', async () => {
+      const pair = await service.generateTokenPair({
+        ...signParams,
+        apps: ['app-9'],
+      });
+
+      const access = jwt.decode(pair.accessToken) as jwt.JwtPayload;
+      expect(access.apps).toEqual(['app-9']);
+    });
+  });
+
   describe('audience override (OAuth clients)', () => {
     it('keeps the configured audience and no OAuth claims by default', async () => {
       const pair = await service.generateTokenPair(signParams);

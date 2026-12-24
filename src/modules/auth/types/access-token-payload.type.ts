@@ -4,6 +4,8 @@ export type AccessTokenPayload = {
   roles: string[];
   sessionId: string;
   actorType?: 'user' | 'service_account';
+  /** Active ClientApp ids the user may access in this tenant (default-deny: []). */
+  apps?: string[];
   clientAppId?: string;
   serviceAccountId?: string;
   environmentId?: string;

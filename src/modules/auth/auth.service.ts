@@ -1,6 +1,7 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { AppAccessReaderService } from '../app-access/app-access-reader.service';
 import { ClientApp } from '../integrations/entities/client-app.entity';
 import { EntitlementsService } from '../entitlements/entitlements.service';
 import { MembershipsService } from '../memberships/memberships.service';
@@ -37,6 +38,7 @@ export class AuthService {
     private readonly auditService: AuditService,
     @InjectRepository(ClientApp)
     private readonly clientAppsRepository: Repository<ClientApp>,
+    private readonly appAccessReader: AppAccessReaderService,
   ) {}
 
   /**
@@ -172,11 +174,16 @@ export class AuthService {
       loginKind: params.loginKind,
     });
 
+    const apps = await this.appAccessReader.listUserAppIds(
+      params.tenantId,
+      params.userId,
+    );
     const tokenPair = await this.tokenService.generateTokenPair({
       userId: params.userId,
       tenantId: params.tenantId,
       roles: [params.role],
       sessionId: session.id,
+      apps,
       ...(params.audience == null ? {} : { audience: params.audience }),
       ...(params.issuer == null ? {} : { issuer: params.issuer }),
       ...(params.clientId == null ? {} : { clientId: params.clientId }),
@@ -296,11 +303,16 @@ export class AuthService {
       ip: context?.ip ?? currentSession.ip,
     });
 
+    const apps = await this.appAccessReader.listUserAppIds(
+      nextSession.tenantId,
+      nextSession.userId,
+    );
     const tokenPair = await this.tokenService.generateTokenPair({
       userId: nextSession.userId,
       tenantId: nextSession.tenantId,
       roles: [membership.role],
       sessionId: nextSession.id,
+      apps,
       // OAuth-issued families keep their client, audience and issuer across
       // rotations, so a refresh can never widen them back to the default.
       ...(payload.oauth == null

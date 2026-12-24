@@ -88,6 +88,7 @@ describe('AuthService', () => {
       anomalyService as never,
       auditService as never,
       clientAppsRepository as never,
+      { listUserAppIds: jest.fn().mockResolvedValue([]) } as never,
     );
   });
 
@@ -104,6 +105,7 @@ describe('AuthService', () => {
         tenantId: 'tenant-1',
         roles: ['OWNER'],
         sessionId: 'session-1',
+        apps: [],
       });
       expect(anomalyService.analyze).toHaveBeenCalledWith(
         expect.objectContaining({ loginKind: 'password', ip: '1.2.3.4' }),
@@ -244,6 +246,7 @@ describe('AuthService', () => {
         tenantId: 'tenant-1',
         roles: ['MEMBER'],
         sessionId: 'session-1',
+        apps: [],
         audience: 'crm-mcp',
         issuer: 'https://auth.example.com',
         clientId: 'client-1',
@@ -295,6 +298,7 @@ describe('AuthService', () => {
         tenantId: 'tenant-1',
         roles: ['OWNER'],
         sessionId: 'session-2',
+        apps: [],
       });
     });
 

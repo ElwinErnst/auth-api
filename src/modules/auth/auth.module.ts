@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { AppAccessReaderModule } from '../app-access/app-access-reader.module';
 import { ClientApp } from '../integrations/entities/client-app.entity';
 import { EntitlementsModule } from '../entitlements/entitlements.module';
 import { MembershipsModule } from '../memberships/memberships.module';
@@ -20,6 +21,7 @@ import { TokenService } from './token.service';
   imports: [
     JwtModule.register({}),
     TypeOrmModule.forFeature([ClientApp]),
+    AppAccessReaderModule,
     EntitlementsModule,
     UsersModule,
     TenantsModule,

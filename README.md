@@ -109,6 +109,7 @@ Son datos locales, no secretos. No habilitar el bootstrap demo en ningún entorn
 - issuer: `auth`
 - audience esperada: `zerotrust-api` (los tokens OAuth usan el audience del recurso y `iss = AUTH_PUBLIC_URL`, ver [docs/oauth.md](./docs/oauth.md))
 - access token corto + refresh token rotativo con detección de reuso
+- claim `apps: string[]` (App Access): ids de ClientApp que el usuario puede acceder en el tenant; default-deny (array vacío, nunca ausente para tokens de usuario)
 
 ## Base de datos
 
