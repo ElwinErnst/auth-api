@@ -9,7 +9,7 @@ databases:
   - name: auth-db
     databaseName: auth
     user: auth
-    plan: free
+    plan: 0.1c-256mb # free caduca ~90d; para prod real conviene 1c-1gb o más
     region: oregon
 
 services:
@@ -18,7 +18,7 @@ services:
     runtime: docker
     dockerfilePath: ./Dockerfile
     region: oregon
-    plan: free
+    plan: 0.5c-512mb
     # El Dockerfile arranca con `yarn start:prod`; acá usamos el script
     # `deploy:start` (corre migraciones TypeORM y después arranca). El `&&` vive
     # dentro del script de npm — el dockerCommand queda un comando simple, porque
