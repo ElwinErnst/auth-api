@@ -678,11 +678,27 @@ export class IntegrationsService {
    * after a create/update that created, changed, or cleared an app's
    * audience, so the new acceptance state takes effect live (no restart, no
    * per-request DB query on the verify hot path).
+   *
+   * Best-effort, post-commit semantics: by the time this runs, the
+   * create/update above already committed, so this is a pure broadcast, not
+   * part of that write. A failure here must not surface as a 500 for an
+   * otherwise-successful request — swallowed and logged instead. No
+   * retry/outbox: an instance that misses this NOTIFY still self-corrects on
+   * its own boot-time `refresh()` and on the next audience change, so the
+   * exposure window is bounded (never permanent) even without one.
    */
   private async notifyAudienceChanged(): Promise<void> {
-    await this.dataSource.query("SELECT pg_notify($1, '')", [
-      CLIENT_APP_AUDIENCES_CHANGED,
-    ]);
+    try {
+      await this.dataSource.query("SELECT pg_notify($1, '')", [
+        CLIENT_APP_AUDIENCES_CHANGED,
+      ]);
+    } catch (error) {
+      this.logger.error(
+        `Failed to notify ${CLIENT_APP_AUDIENCES_CHANGED}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
   }
 
   private async findEnvironmentForApp(

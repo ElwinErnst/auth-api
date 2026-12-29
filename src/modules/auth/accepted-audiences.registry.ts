@@ -153,7 +153,13 @@ export class AcceptedAudiencesRegistry
 
     this.activeQueryRunner = queryRunner;
 
-    const onNotification = () => {
+    const onNotification = (msg?: { channel?: string }) => {
+      // Defensive: this connection is only ever LISTENing on one channel
+      // today, but guard by channel anyway so a future LISTEN added to the
+      // same connection can't silently trigger an unrelated refresh here.
+      if (msg?.channel !== CLIENT_APP_AUDIENCES_CHANGED) {
+        return;
+      }
       this.refresh().catch((error) =>
         this.logger.error(
           'Failed to refresh accepted audiences after notification',

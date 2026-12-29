@@ -214,6 +214,30 @@ describe('AcceptedAudiencesRegistry', () => {
 
       expect(registry.isAccepted('notified-aud')).toBe(true);
     });
+
+    it('ignores a NOTIFY on an unrelated channel on the same connection', async () => {
+      const client = new FakeListenClient();
+      const repository = makeRepository([]);
+      const registry = new AcceptedAudiencesRegistry(
+        repository,
+        makeConfigService(),
+        makeDataSource([client]).dataSource,
+      );
+
+      await registry.onModuleInit();
+      (repository.find as jest.Mock).mockResolvedValue([
+        { audience: 'unrelated-channel-aud' },
+      ]);
+
+      client.emit('notification', {
+        channel: 'some_other_channel',
+        payload: '',
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(registry.isAccepted('unrelated-channel-aud')).toBe(false);
+    });
   });
 
   describe('onModuleDestroy', () => {

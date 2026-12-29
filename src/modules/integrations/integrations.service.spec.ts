@@ -176,6 +176,18 @@ describe('IntegrationsService - client app audience', () => {
       expect(dataSource.query).not.toHaveBeenCalled();
     });
 
+    it('swallows a failed NOTIFY instead of failing an already-committed create (best-effort, post-commit)', async () => {
+      dataSource.query.mockRejectedValueOnce(new Error('connection lost'));
+
+      await expect(
+        service.createClientApp('tenant-1', {
+          name: 'App',
+          slug: 'app-notify-fail',
+          audience: 'app-notify-fail-aud',
+        }),
+      ).resolves.toEqual(expect.objectContaining({ slug: 'app-notify-fail' }));
+    });
+
     it('maps a DB-level unique-violation on the audience index to ConflictException (TOCTOU backstop)', async () => {
       // The findOne pre-check passes (no known colliding row yet — e.g. a
       // concurrent request committed between the check and this save), but
