@@ -1,7 +1,7 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, IsNull, Not, Repository } from 'typeorm';
+import { DataSource, IsNull, Not, QueryRunner, Repository } from 'typeorm';
 import { ClientApp } from '../integrations/entities/client-app.entity';
 import type { JwtConfig } from './types/jwt-config.type';
 
@@ -33,6 +33,11 @@ type ListenableConnection = {
  */
 @Injectable()
 export class AcceptedAudiencesRegistry implements OnModuleInit {
+  /** Fixed delay before re-establishing a dropped LISTEN subscription, so a
+   *  prolonged outage doesn't turn into a tight reconnect loop hammering
+   *  Postgres. */
+  private static readonly RELISTEN_DELAY_MS = 2_000;
+
   private readonly logger = new Logger(AcceptedAudiencesRegistry.name);
   private readonly jwtConfig: JwtConfig;
   private audiences: Set<string>;
@@ -79,8 +84,10 @@ export class AcceptedAudiencesRegistry implements OnModuleInit {
 
   /**
    * Opens a dedicated connection and LISTENs for audience-change
-   * notifications. If the connection errors or closes, the subscription is
-   * re-established (and the set refreshed) so it never silently freezes.
+   * notifications. If the connection errors or closes, the held connection
+   * is released back to the pool and the subscription is re-established
+   * (with the set refreshed) so it never silently freezes — and never leaks
+   * a checked-out connection on every reconnect.
    */
   private async listen(): Promise<void> {
     const queryRunner = this.dataSource.createQueryRunner();
@@ -95,6 +102,7 @@ export class AcceptedAudiencesRegistry implements OnModuleInit {
         'Failed to open LISTEN connection for accepted audiences; retrying',
         error instanceof Error ? error.stack : undefined,
       );
+      await this.releaseQueryRunner(queryRunner);
       this.scheduleRelisten();
       return;
     }
@@ -124,7 +132,16 @@ export class AcceptedAudiencesRegistry implements OnModuleInit {
           'LISTEN connection for accepted audiences closed; re-establishing',
         );
       }
-      this.scheduleRelisten();
+      // Release the dropped connection back to the pool before opening a
+      // new one, so repeated reconnects never leak checked-out connections.
+      this.releaseQueryRunner(queryRunner)
+        .catch((releaseError) =>
+          this.logger.error(
+            'Failed to release dropped LISTEN connection',
+            releaseError instanceof Error ? releaseError.stack : undefined,
+          ),
+        )
+        .finally(() => this.scheduleRelisten());
     };
 
     client.on('notification', onNotification);
@@ -138,17 +155,33 @@ export class AcceptedAudiencesRegistry implements OnModuleInit {
     }
   }
 
+  /** Releases a `QueryRunner`'s checked-out connection back to the pool. */
+  private async releaseQueryRunner(queryRunner: QueryRunner): Promise<void> {
+    try {
+      await queryRunner.release();
+    } catch (error) {
+      this.logger.error(
+        'Failed to release accepted-audiences LISTEN query runner',
+        error instanceof Error ? error.stack : undefined,
+      );
+    }
+  }
+
   /**
    * Re-establishes the LISTEN subscription and re-runs `refresh()` — a
    * dropped connection may have missed a NOTIFY, so the set is reloaded
-   * from source instead of trusting whatever it last held.
+   * from source instead of trusting whatever it last held. Waits a fixed
+   * delay first so a prolonged outage backs off instead of retrying in a
+   * tight loop.
    */
   private scheduleRelisten(): void {
-    Promise.all([this.refresh(), this.listen()]).catch((error) =>
-      this.logger.error(
-        'Failed to re-establish accepted-audiences LISTEN subscription',
-        error instanceof Error ? error.stack : undefined,
-      ),
-    );
+    setTimeout(() => {
+      Promise.all([this.refresh(), this.listen()]).catch((error) =>
+        this.logger.error(
+          'Failed to re-establish accepted-audiences LISTEN subscription',
+          error instanceof Error ? error.stack : undefined,
+        ),
+      );
+    }, AcceptedAudiencesRegistry.RELISTEN_DELAY_MS);
   }
 }

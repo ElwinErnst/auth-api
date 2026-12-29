@@ -41,25 +41,31 @@ describe('AcceptedAudiencesRegistry', () => {
     } as unknown as Repository<ClientApp>;
   }
 
-  // `createQueryRunner` is returned alongside the `DataSource` mock (rather
-  // than read back off it) so assertions don't trip
-  // @typescript-eslint/unbound-method on a `DataSource`-typed property.
+  // `createQueryRunner` and each created query runner's `release` mock are
+  // returned alongside the `DataSource` mock (rather than read back off it)
+  // so assertions don't trip @typescript-eslint/unbound-method on a
+  // `DataSource`-typed property.
   function makeDataSource(clients: FakeListenClient[]): {
     dataSource: DataSource;
     createQueryRunner: jest.Mock;
+    releases: jest.Mock[];
   } {
     let index = 0;
+    const releases: jest.Mock[] = [];
     const createQueryRunner = jest.fn().mockImplementation(() => {
       const client = clients[Math.min(index, clients.length - 1)];
       index += 1;
+      const release = jest.fn().mockResolvedValue(undefined);
+      releases.push(release);
       return {
         connect: jest.fn().mockResolvedValue(client),
-        release: jest.fn().mockResolvedValue(undefined),
+        release,
       };
     });
     return {
       dataSource: { createQueryRunner } as unknown as DataSource,
       createQueryRunner,
+      releases,
     };
   }
 
@@ -134,11 +140,17 @@ describe('AcceptedAudiencesRegistry', () => {
   });
 
   describe('LISTEN subscription resilience', () => {
-    it('re-establishes the subscription and re-runs refresh() when the listen client errors', async () => {
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it('releases the dropped connection, backs off, and re-establishes the subscription and refresh() when the listen client errors', async () => {
+      jest.useFakeTimers();
+
       const firstClient = new FakeListenClient();
       const secondClient = new FakeListenClient();
       const repository = makeRepository([{ audience: 'crm-interesados' }]);
-      const { dataSource, createQueryRunner } = makeDataSource([
+      const { dataSource, createQueryRunner, releases } = makeDataSource([
         firstClient,
         secondClient,
       ]);
@@ -160,10 +172,17 @@ describe('AcceptedAudiencesRegistry', () => {
       ]);
 
       firstClient.emit('error', new Error('connection reset'));
-      // Let the async re-listen/refresh chain settle.
-      await Promise.resolve();
-      await Promise.resolve();
-      await Promise.resolve();
+      // Let the release() microtask settle before the backoff timer fires.
+      await jest.advanceTimersByTimeAsync(0);
+
+      // The dropped connection must be released back to the pool before a
+      // new one is opened — otherwise every reconnect leaks a connection.
+      expect(releases[0]).toHaveBeenCalledTimes(1);
+      // No relisten yet: it's waiting out the backoff delay.
+      expect(createQueryRunner).toHaveBeenCalledTimes(1);
+
+      // Advance past the fixed reconnect backoff.
+      await jest.advanceTimersByTimeAsync(5_000);
 
       expect(createQueryRunner).toHaveBeenCalledTimes(2);
       expect(secondClient.query).toHaveBeenCalledWith(
