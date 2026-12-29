@@ -1,4 +1,9 @@
-import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, IsNull, Not, QueryRunner, Repository } from 'typeorm';
@@ -32,7 +37,9 @@ type ListenableConnection = {
  * `jwt.acceptedAudiences`, so verification behavior is unchanged.
  */
 @Injectable()
-export class AcceptedAudiencesRegistry implements OnModuleInit {
+export class AcceptedAudiencesRegistry
+  implements OnModuleInit, OnModuleDestroy
+{
   /** Fixed delay before re-establishing a dropped LISTEN subscription, so a
    *  prolonged outage doesn't turn into a tight reconnect loop hammering
    *  Postgres. */
@@ -41,6 +48,13 @@ export class AcceptedAudiencesRegistry implements OnModuleInit {
   private readonly logger = new Logger(AcceptedAudiencesRegistry.name);
   private readonly jwtConfig: JwtConfig;
   private audiences: Set<string>;
+  /** The currently checked-out LISTEN query runner, if any is open. */
+  private activeQueryRunner: QueryRunner | undefined;
+  /** The pending relisten backoff timer, if one is armed. */
+  private relistenTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Set once `onModuleDestroy` has run, so no reconnect/backoff re-arms
+   *  after teardown (would otherwise race module shutdown). */
+  private destroyed = false;
 
   constructor(
     @InjectRepository(ClientApp)
@@ -55,6 +69,26 @@ export class AcceptedAudiencesRegistry implements OnModuleInit {
   async onModuleInit(): Promise<void> {
     await this.refresh();
     await this.listen();
+  }
+
+  /**
+   * Releases the active LISTEN connection and cancels any pending relisten
+   * backoff timer so the Nest app can shut down cleanly (no leaked
+   * checked-out connection, no retry firing after teardown).
+   */
+  async onModuleDestroy(): Promise<void> {
+    this.destroyed = true;
+
+    if (this.relistenTimer) {
+      clearTimeout(this.relistenTimer);
+      this.relistenTimer = undefined;
+    }
+
+    if (this.activeQueryRunner) {
+      const queryRunner = this.activeQueryRunner;
+      this.activeQueryRunner = undefined;
+      await this.releaseQueryRunner(queryRunner);
+    }
   }
 
   /** True if any element of `aud` (single value or array) is an accepted audience. */
@@ -90,6 +124,10 @@ export class AcceptedAudiencesRegistry implements OnModuleInit {
    * a checked-out connection on every reconnect.
    */
   private async listen(): Promise<void> {
+    if (this.destroyed) {
+      return;
+    }
+
     const queryRunner = this.dataSource.createQueryRunner();
 
     let client: ListenableConnection;
@@ -107,6 +145,14 @@ export class AcceptedAudiencesRegistry implements OnModuleInit {
       return;
     }
 
+    if (this.destroyed) {
+      // Destroyed while connecting: don't keep this connection checked out.
+      await this.releaseQueryRunner(queryRunner);
+      return;
+    }
+
+    this.activeQueryRunner = queryRunner;
+
     const onNotification = () => {
       this.refresh().catch((error) =>
         this.logger.error(
@@ -122,6 +168,9 @@ export class AcceptedAudiencesRegistry implements OnModuleInit {
         return;
       }
       relistening = true;
+      if (this.activeQueryRunner === queryRunner) {
+        this.activeQueryRunner = undefined;
+      }
       if (error) {
         this.logger.error(
           'LISTEN connection for accepted audiences dropped; re-establishing',
@@ -141,7 +190,11 @@ export class AcceptedAudiencesRegistry implements OnModuleInit {
             releaseError instanceof Error ? releaseError.stack : undefined,
           ),
         )
-        .finally(() => this.scheduleRelisten());
+        .finally(() => {
+          if (!this.destroyed) {
+            this.scheduleRelisten();
+          }
+        });
     };
 
     client.on('notification', onNotification);
@@ -175,7 +228,14 @@ export class AcceptedAudiencesRegistry implements OnModuleInit {
    * tight loop.
    */
   private scheduleRelisten(): void {
-    setTimeout(() => {
+    if (this.destroyed) {
+      return;
+    }
+    this.relistenTimer = setTimeout(() => {
+      this.relistenTimer = undefined;
+      if (this.destroyed) {
+        return;
+      }
       Promise.all([this.refresh(), this.listen()]).catch((error) =>
         this.logger.error(
           'Failed to re-establish accepted-audiences LISTEN subscription',

@@ -215,4 +215,63 @@ describe('AcceptedAudiencesRegistry', () => {
       expect(registry.isAccepted('notified-aud')).toBe(true);
     });
   });
+
+  describe('onModuleDestroy', () => {
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it('releases the held LISTEN query runner', async () => {
+      const client = new FakeListenClient();
+      const repository = makeRepository([]);
+      const { dataSource, releases } = makeDataSource([client]);
+      const registry = new AcceptedAudiencesRegistry(
+        repository,
+        makeConfigService(),
+        dataSource,
+      );
+
+      await registry.onModuleInit();
+      expect(releases[0]).not.toHaveBeenCalled();
+
+      await registry.onModuleDestroy();
+
+      expect(releases[0]).toHaveBeenCalledTimes(1);
+    });
+
+    it('clears a pending relisten timer and does not re-arm a new connection/timer afterward', async () => {
+      jest.useFakeTimers();
+
+      const firstClient = new FakeListenClient();
+      const secondClient = new FakeListenClient();
+      const repository = makeRepository([]);
+      const { dataSource, createQueryRunner, releases } = makeDataSource([
+        firstClient,
+        secondClient,
+      ]);
+      const registry = new AcceptedAudiencesRegistry(
+        repository,
+        makeConfigService(),
+        dataSource,
+      );
+
+      await registry.onModuleInit();
+      expect(createQueryRunner).toHaveBeenCalledTimes(1);
+
+      // Drop the connection: schedules a relisten backoff timer but doesn't
+      // fire it yet.
+      firstClient.emit('error', new Error('connection reset'));
+      await jest.advanceTimersByTimeAsync(0);
+      expect(releases[0]).toHaveBeenCalledTimes(1);
+      expect(createQueryRunner).toHaveBeenCalledTimes(1);
+
+      await registry.onModuleDestroy();
+
+      // Advancing past the backoff delay must NOT re-arm a new connection:
+      // the pending timer was cleared and `destroyed` blocks any re-listen.
+      await jest.advanceTimersByTimeAsync(5_000);
+      expect(createQueryRunner).toHaveBeenCalledTimes(1);
+      expect(secondClient.query).not.toHaveBeenCalled();
+    });
+  });
 });
