@@ -175,6 +175,44 @@ describe('IntegrationsService - client app audience', () => {
 
       expect(dataSource.query).not.toHaveBeenCalled();
     });
+
+    it('maps a DB-level unique-violation on the audience index to ConflictException (TOCTOU backstop)', async () => {
+      // The findOne pre-check passes (no known colliding row yet — e.g. a
+      // concurrent request committed between the check and this save), but
+      // the partial unique index on client_apps.audience still rejects the
+      // write at the database.
+      clientAppsRepository.save.mockRejectedValueOnce(
+        Object.assign(new Error('duplicate key value violates unique constraint'), {
+          code: '23505',
+          constraint: 'UQ_client_apps_audience',
+        }),
+      );
+
+      await expect(
+        service.createClientApp('tenant-1', {
+          name: 'App',
+          slug: 'app-race',
+          audience: 'raced-aud',
+        }),
+      ).rejects.toBeInstanceOf(ConflictException);
+    });
+
+    it('does not mask an unrelated unique-violation (e.g. slug) as an audience conflict', async () => {
+      clientAppsRepository.save.mockRejectedValueOnce(
+        Object.assign(new Error('duplicate key value violates unique constraint'), {
+          code: '23505',
+          constraint: 'UQ_client_apps_tenant_slug',
+        }),
+      );
+
+      await expect(
+        service.createClientApp('tenant-1', {
+          name: 'App',
+          slug: 'app-race',
+          audience: 'raced-aud',
+        }),
+      ).rejects.toThrow('duplicate key value violates unique constraint');
+    });
   });
 
   describe('updateClientApp', () => {

@@ -14,6 +14,7 @@ describe('Client app settable audience (e2e)', () => {
   let clientAppsRepository: Repository<ClientApp>;
   let sessionsRepository: Repository<Session>;
   let tenantId: string;
+  let originalBillingBypass: boolean;
 
   beforeAll(async () => {
     const moduleFixture: TestingModule = await Test.createTestingModule({
@@ -46,9 +47,12 @@ describe('Client app settable audience (e2e)', () => {
       where: { slug: 'sentinel-labs' },
     });
     tenantId = tenant.id;
+    originalBillingBypass = tenant.billingBypass;
 
     // The Auth API Pack must be enabled for the demo tenant to exercise the
-    // ClientApp admin API; the seed tenant doesn't carry it by default.
+    // ClientApp admin API; the seed tenant doesn't carry it by default. This
+    // tenant is shared with other e2e specs, so the original value is
+    // restored in `afterAll` to avoid leaking state across spec files.
     if (!tenant.billingBypass) {
       tenant.billingBypass = true;
       await tenantsRepository.save(tenant);
@@ -70,6 +74,12 @@ describe('Client app settable audience (e2e)', () => {
   });
 
   afterAll(async () => {
+    if (!originalBillingBypass) {
+      await tenantsRepository.update(
+        { id: tenantId },
+        { billingBypass: originalBillingBypass },
+      );
+    }
     if (app) {
       await app.close();
     }
@@ -84,6 +94,28 @@ describe('Client app settable audience (e2e)', () => {
         tenantSlug: 'sentinel-labs',
         ...(clientAppId ? { clientAppId } : {}),
       });
+
+  /**
+   * The registry refresh after an audience-change NOTIFY is async, so retry
+   * the login a bounded number of times instead of a fixed sleep — passes as
+   * soon as the registry has picked it up, and doesn't flake under load the
+   * way a fixed delay would.
+   */
+  const loginUntilAccepted = async (
+    clientAppId: string,
+    attempts = 15,
+    delayMs = 50,
+  ) => {
+    let last: Awaited<ReturnType<typeof login>> | undefined;
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      last = await login(clientAppId);
+      if (last.status === 201) {
+        return last;
+      }
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+    return last!;
+  };
 
   it('PATCH sets an audience, and a subsequent login with that clientAppId mints a token GET /api/auth/me accepts', async () => {
     const adminLogin = await login();
@@ -123,11 +155,10 @@ describe('Client app settable audience (e2e)', () => {
       .send({ userId: adminUserId });
     expect([200, 201]).toContain(grantRes.status);
 
-    // Give the NOTIFY-driven AcceptedAudiencesRegistry a moment to refresh
-    // in-process before minting/verifying a token for the new audience.
-    await new Promise((resolve) => setTimeout(resolve, 300));
-
-    const appLogin = await login(clientAppId);
+    // The NOTIFY-driven AcceptedAudiencesRegistry refreshes asynchronously;
+    // retry the login until it picks up the new audience instead of a fixed
+    // sleep (see `loginUntilAccepted`).
+    const appLogin = await loginUntilAccepted(clientAppId);
     expect(appLogin.status).toBe(201);
     const appAccessToken = appLogin.body.accessToken as string;
 

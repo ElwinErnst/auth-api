@@ -114,7 +114,7 @@ export class IntegrationsService {
       isActive: true,
     });
 
-    const saved = await this.clientAppsRepository.save(app);
+    const saved = await this.saveClientApp(app);
 
     // Every application starts with a `production` environment so keys, provider
     // connections and webhooks always have a tier to hang off. Extra tiers
@@ -167,7 +167,7 @@ export class IntegrationsService {
       ...(dto.audience === undefined ? {} : { audience: nextAudience }),
     });
 
-    const saved = await this.clientAppsRepository.save(app);
+    const saved = await this.saveClientApp(app);
 
     if (audienceChanged) {
       await this.notifyAudienceChanged();
@@ -636,6 +636,41 @@ export class IntegrationsService {
     }
 
     return trimmed;
+  }
+
+  /**
+   * Saves a `ClientApp`, translating a DB-level unique-violation on the
+   * `UQ_client_apps_audience` partial index into the same `ConflictException`
+   * `assertAudienceAssignable`'s `findOne` fast-path throws. That check is
+   * check-then-act: two concurrent create/update calls can both pass it
+   * before either `save()` commits, so the partial unique index (migration
+   * `AddClientAppAudienceUniqueIndex`) is the actual backstop closing the
+   * race — this just translates its violation into the same API error
+   * instead of a raw 500.
+   */
+  private async saveClientApp(app: ClientApp): Promise<ClientApp> {
+    try {
+      return await this.clientAppsRepository.save(app);
+    } catch (error) {
+      if (this.isAudienceUniqueViolation(error)) {
+        throw new ConflictException(
+          'Audience is already in use by another client app',
+        );
+      }
+      throw error;
+    }
+  }
+
+  /** True if `error` is a Postgres unique-violation (23505) on the audience index. */
+  private isAudienceUniqueViolation(error: unknown): boolean {
+    if (!error || typeof error !== 'object') {
+      return false;
+    }
+    const { code, constraint } = error as {
+      code?: unknown;
+      constraint?: unknown;
+    };
+    return code === '23505' && constraint === 'UQ_client_apps_audience';
   }
 
   /**
