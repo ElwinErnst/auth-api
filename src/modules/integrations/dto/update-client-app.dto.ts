@@ -26,4 +26,11 @@ export class UpdateClientAppDto {
   @IsOptional()
   @IsBoolean()
   isActive?: boolean;
+
+  // null clears a previously-set audience; a missing field leaves it untouched.
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  @Matches(/^[a-z0-9][a-z0-9:_-]{1,254}$/)
+  audience?: string | null;
 }

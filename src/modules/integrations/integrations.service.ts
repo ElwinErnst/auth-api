@@ -8,7 +8,8 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { LessThanOrEqual, Not, Repository } from 'typeorm';
+import { ConfigService } from '@nestjs/config';
+import { DataSource, LessThanOrEqual, Not, Repository } from 'typeorm';
 import { randomBytes, scrypt as scryptCallback, timingSafeEqual } from 'crypto';
 import { promisify } from 'util';
 
@@ -19,6 +20,8 @@ import { BillingMeteringService } from '../../common/modules/billing-metering/bi
 import { EntitlementsService } from '../entitlements/entitlements.service';
 import { TenantsService } from '../tenants/tenants.service';
 import { TokenService } from '../auth/token.service';
+import { CLIENT_APP_AUDIENCES_CHANGED } from '../auth/accepted-audiences.registry';
+import type { JwtConfig } from '../auth/types/jwt-config.type';
 import { ClientApp } from './entities/client-app.entity';
 import { ServiceAccount } from './entities/service-account.entity';
 import { Environment, EnvironmentName } from './entities/environment.entity';
@@ -35,6 +38,7 @@ const DEFAULT_ENVIRONMENT_NAME: EnvironmentName = 'production';
 export class IntegrationsService {
   private readonly scrypt = promisify(scryptCallback);
   private readonly logger = new Logger(IntegrationsService.name);
+  private readonly jwtConfig: JwtConfig;
 
   constructor(
     @InjectRepository(ClientApp)
@@ -47,7 +51,11 @@ export class IntegrationsService {
     private readonly tenantsService: TenantsService,
     private readonly entitlementsService: EntitlementsService,
     private readonly tokenService: TokenService,
-  ) {}
+    private readonly configService: ConfigService,
+    private readonly dataSource: DataSource,
+  ) {
+    this.jwtConfig = this.configService.get<JwtConfig>('jwt')!;
+  }
 
   async listClientApps(tenantId: string) {
     await this.assertAuthApiEnabled(tenantId);
@@ -91,11 +99,17 @@ export class IntegrationsService {
       );
     }
 
+    const audience =
+      dto.audience !== undefined
+        ? await this.assertAudienceAssignable(dto.audience)
+        : null;
+
     const app = this.clientAppsRepository.create({
       tenantId,
       name: dto.name,
       slug: dto.slug,
       description: dto.description?.trim() || null,
+      audience,
       createdByUserId: createdByUserId ?? null,
       isActive: true,
     });
@@ -106,6 +120,10 @@ export class IntegrationsService {
     // connections and webhooks always have a tier to hang off. Extra tiers
     // (development / staging) are created explicitly.
     await this.ensureEnvironment(saved, DEFAULT_ENVIRONMENT_NAME);
+
+    if (audience) {
+      await this.notifyAudienceChanged();
+    }
 
     return this.toClientApp(saved);
   }
@@ -130,6 +148,15 @@ export class IntegrationsService {
       }
     }
 
+    let nextAudience = app.audience;
+    if (dto.audience !== undefined) {
+      nextAudience =
+        dto.audience === null
+          ? null
+          : await this.assertAudienceAssignable(dto.audience, app.id);
+    }
+    const audienceChanged = nextAudience !== app.audience;
+
     Object.assign(app, {
       ...(dto.name == null ? {} : { name: dto.name }),
       ...(dto.slug == null ? {} : { slug: dto.slug }),
@@ -137,9 +164,16 @@ export class IntegrationsService {
         ? {}
         : { description: dto.description?.trim() || null }),
       ...(dto.isActive == null ? {} : { isActive: dto.isActive }),
+      ...(dto.audience === undefined ? {} : { audience: nextAudience }),
     });
 
-    return this.toClientApp(await this.clientAppsRepository.save(app));
+    const saved = await this.clientAppsRepository.save(app);
+
+    if (audienceChanged) {
+      await this.notifyAudienceChanged();
+    }
+
+    return this.toClientApp(saved);
   }
 
   async listEnvironments(tenantId: string, clientAppId: string) {
@@ -567,6 +601,55 @@ export class IntegrationsService {
     }
   }
 
+  /**
+   * Validates a candidate `client_apps.audience` before it is written:
+   * trimmed, rejects the reserved default/accepted audiences (an app may
+   * never take the audience the auth server already trusts for its own
+   * first-party tokens), and enforces GLOBAL uniqueness (across every
+   * tenant — the verify-side accepted-audiences set is tenant-blind, so a
+   * cross-tenant duplicate would defeat per-app token blinding).
+   */
+  private async assertAudienceAssignable(
+    audience: string,
+    exceptAppId?: string,
+  ): Promise<string> {
+    const trimmed = audience.trim();
+    const reserved = new Set([
+      this.jwtConfig.audience,
+      ...this.jwtConfig.acceptedAudiences,
+    ]);
+
+    if (reserved.has(trimmed)) {
+      throw new ConflictException(
+        'Audience is reserved and cannot be assigned to a client app',
+      );
+    }
+
+    const existing = await this.clientAppsRepository.findOne({
+      where: { audience: trimmed },
+    });
+
+    if (existing && existing.id !== exceptAppId) {
+      throw new ConflictException(
+        'Audience is already in use by another client app',
+      );
+    }
+
+    return trimmed;
+  }
+
+  /**
+   * Signals every instance's in-memory `AcceptedAudiencesRegistry` to reload
+   * after a create/update that created, changed, or cleared an app's
+   * audience, so the new acceptance state takes effect live (no restart, no
+   * per-request DB query on the verify hot path).
+   */
+  private async notifyAudienceChanged(): Promise<void> {
+    await this.dataSource.query("SELECT pg_notify($1, '')", [
+      CLIENT_APP_AUDIENCES_CHANGED,
+    ]);
+  }
+
   private async findEnvironmentForApp(
     app: ClientApp,
     environmentId: string,
@@ -674,6 +757,7 @@ export class IntegrationsService {
       name: app.name,
       slug: app.slug,
       description: app.description,
+      audience: app.audience,
       createdByUserId: app.createdByUserId,
       isActive: app.isActive,
       createdAt: app.createdAt,
