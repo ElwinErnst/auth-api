@@ -164,6 +164,11 @@ describe('AuthService', () => {
       expect(tokenService.generateTokenPair).toHaveBeenCalledWith(
         expect.objectContaining({ audience: 'crm-interesados' }),
       );
+      // Threaded through so a later refresh can re-check access and
+      // re-resolve the audience (Finding 1).
+      expect(tokenService.generateTokenPair).toHaveBeenCalledWith(
+        expect.objectContaining({ clientAppId: 'app-1' }),
+      );
     });
 
     it('keeps the default audience when the targeted app has none', async () => {
@@ -412,6 +417,94 @@ describe('AuthService', () => {
       // Not an OAuth rotation.
       expect(tokenService.generateTokenPair).toHaveBeenCalledWith(
         expect.not.objectContaining({ clientId: expect.anything() }),
+      );
+      // Legacy token (no clientAppId): no app-access re-check.
+      expect(appAccessService.hasAccess).not.toHaveBeenCalled();
+    });
+
+    it('re-checks app access and re-resolves the audience for a refresh token carrying clientAppId', async () => {
+      tokenService.verifyRefreshToken.mockResolvedValue({
+        sub: 'user-1',
+        sid: 'session-1',
+        tid: 'tenant-1',
+        type: 'refresh',
+        clientAppId: 'app-1',
+      });
+      appAccessService.hasAccess.mockResolvedValue(true);
+      clientAppsRepository.findOne.mockResolvedValue({
+        id: 'app-1',
+        tenantId: 'tenant-1',
+        audience: 'crm-interesados-v2',
+        isActive: true,
+      });
+
+      await service.refresh({ refreshToken: 'refresh-token' });
+
+      expect(appAccessService.hasAccess).toHaveBeenCalledWith(
+        'user-1',
+        'app-1',
+      );
+      // Re-resolved fresh, not re-stamped from a stored value.
+      expect(clientAppsRepository.findOne).toHaveBeenCalledWith({
+        where: { id: 'app-1', tenantId: 'tenant-1' },
+      });
+      expect(tokenService.generateTokenPair).toHaveBeenCalledWith(
+        expect.objectContaining({
+          audience: 'crm-interesados-v2',
+          clientAppId: 'app-1',
+        }),
+      );
+    });
+
+    it('fails the refresh and revokes the family when the app grant was revoked', async () => {
+      tokenService.verifyRefreshToken.mockResolvedValue({
+        sub: 'user-1',
+        sid: 'session-1',
+        tid: 'tenant-1',
+        type: 'refresh',
+        clientAppId: 'app-1',
+      });
+      appAccessService.hasAccess.mockResolvedValue(false);
+
+      await expect(
+        service.refresh({ refreshToken: 'refresh-token' }),
+      ).rejects.toThrow(UnauthorizedException);
+
+      expect(appAccessService.hasAccess).toHaveBeenCalledWith(
+        'user-1',
+        'app-1',
+      );
+      expect(sessionsService.revokeFamily).toHaveBeenCalledWith(
+        'family-1',
+        'app_access_revoked',
+      );
+      expect(tokenService.generateTokenPair).not.toHaveBeenCalled();
+      expect(sessionsService.createEmpty).not.toHaveBeenCalled();
+    });
+
+    it('falls back to the default audience when a revalidated app lost its dedicated audience', async () => {
+      tokenService.verifyRefreshToken.mockResolvedValue({
+        sub: 'user-1',
+        sid: 'session-1',
+        tid: 'tenant-1',
+        type: 'refresh',
+        clientAppId: 'app-1',
+      });
+      appAccessService.hasAccess.mockResolvedValue(true);
+      clientAppsRepository.findOne.mockResolvedValue({
+        id: 'app-1',
+        tenantId: 'tenant-1',
+        audience: null,
+        isActive: true,
+      });
+
+      await service.refresh({ refreshToken: 'refresh-token' });
+
+      expect(tokenService.generateTokenPair).toHaveBeenCalledWith(
+        expect.objectContaining({ clientAppId: 'app-1' }),
+      );
+      expect(tokenService.generateTokenPair).toHaveBeenCalledWith(
+        expect.not.objectContaining({ audience: expect.anything() }),
       );
     });
   });

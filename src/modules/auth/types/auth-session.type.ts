@@ -28,6 +28,11 @@ export type IssueSessionParams = {
   clientId?: string;
   /** Space-delimited OAuth scope granted to the client. */
   scope?: string | null;
+  /**
+   * The ClientApp a first-party login targeted. Carried on the refresh token
+   * so a later refresh can re-check app access and re-resolve the audience.
+   */
+  clientAppId?: string;
   /** Audit action to record. Defaults to `AUTH_LOGIN`. */
   auditAction?: string;
   auditDetail?: Record<string, unknown>;

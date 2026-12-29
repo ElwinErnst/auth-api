@@ -169,4 +169,106 @@ describe('Client app settable audience (e2e)', () => {
     expect(meResponse.status).toBe(200);
     expect(meResponse.body.user.email).toBe('admin@test.com');
   });
+
+  /** Decodes a JWT's payload segment without verifying it (test-only helper). */
+  const decodeJwtPayload = (token: string): Record<string, unknown> =>
+    JSON.parse(
+      Buffer.from(token.split('.')[1], 'base64url').toString('utf8'),
+    ) as Record<string, unknown>;
+
+  it('a revoked app grant fails the next refresh instead of keeping the family alive (Finding 1)', async () => {
+    const adminLogin = await login();
+    const adminToken = adminLogin.body.accessToken as string;
+
+    const adminMe = await request(app.getHttpServer())
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${adminToken}`);
+    const adminUserId = adminMe.body.user.id as string;
+
+    const createRes = await request(app.getHttpServer())
+      .post(`/api/tenants/${tenantId}/client-apps`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ name: 'Audience E2E App', slug: 'audience-e2e-app' });
+    const clientAppId = createRes.body.id as string;
+
+    await request(app.getHttpServer())
+      .post(`/api/tenants/${tenantId}/client-apps/${clientAppId}/members`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ userId: adminUserId });
+
+    const appLogin = await login(clientAppId);
+    expect(appLogin.status).toBe(201);
+    const refreshToken = appLogin.body.refreshToken as string;
+
+    const revokeRes = await request(app.getHttpServer())
+      .delete(
+        `/api/tenants/${tenantId}/client-apps/${clientAppId}/members/${adminUserId}`,
+      )
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(revokeRes.status).toBe(204);
+
+    const refreshRes = await request(app.getHttpServer())
+      .post('/api/auth/refresh')
+      .send({ refreshToken });
+
+    expect(refreshRes.status).toBe(401);
+
+    // The family is revoked, not just this one rotation rejected: a retry
+    // with the same (still cryptographically valid) refresh token must also
+    // fail, proving the session itself died rather than a transient check.
+    const retryRes = await request(app.getHttpServer())
+      .post('/api/auth/refresh')
+      .send({ refreshToken });
+    expect(retryRes.status).toBe(401);
+  });
+
+  it('refresh re-resolves a changed app audience instead of re-stamping the stale one (Finding 1/2)', async () => {
+    const adminLogin = await login();
+    const adminToken = adminLogin.body.accessToken as string;
+
+    const adminMe = await request(app.getHttpServer())
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${adminToken}`);
+    const adminUserId = adminMe.body.user.id as string;
+
+    const createRes = await request(app.getHttpServer())
+      .post(`/api/tenants/${tenantId}/client-apps`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ name: 'Audience E2E App', slug: 'audience-e2e-app' });
+    const clientAppId = createRes.body.id as string;
+
+    await request(app.getHttpServer())
+      .patch(`/api/tenants/${tenantId}/client-apps/${clientAppId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ audience: 'audience-e2e-app-aud' });
+
+    await request(app.getHttpServer())
+      .post(`/api/tenants/${tenantId}/client-apps/${clientAppId}/members`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ userId: adminUserId });
+
+    const appLogin = await loginUntilAccepted(clientAppId);
+    expect(appLogin.status).toBe(201);
+    const refreshToken = appLogin.body.refreshToken as string;
+    expect(decodeJwtPayload(appLogin.body.accessToken as string).aud).toBe(
+      'audience-e2e-app-aud',
+    );
+
+    // Change the app's audience after the token was minted.
+    const patchRes = await request(app.getHttpServer())
+      .patch(`/api/tenants/${tenantId}/client-apps/${clientAppId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ audience: 'audience-e2e-app-aud-v2' });
+    expect(patchRes.status).toBe(200);
+
+    const refreshRes = await request(app.getHttpServer())
+      .post('/api/auth/refresh')
+      .send({ refreshToken });
+
+    expect(refreshRes.status).toBe(201);
+    // Fresh resolution, not the stale value captured at login time.
+    expect(
+      decodeJwtPayload(refreshRes.body.accessToken as string).aud,
+    ).toBe('audience-e2e-app-aud-v2');
+  });
 });

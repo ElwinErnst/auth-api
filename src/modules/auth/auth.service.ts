@@ -102,6 +102,7 @@ export class AuthService {
       ctx: context,
       loginKind: 'password',
       ...(audience == null ? {} : { audience }),
+      ...(dto.clientAppId == null ? {} : { clientAppId: dto.clientAppId }),
     });
 
     return tokenPair;
@@ -206,6 +207,9 @@ export class AuthService {
       ...(params.issuer == null ? {} : { issuer: params.issuer }),
       ...(params.clientId == null ? {} : { clientId: params.clientId }),
       ...(params.scope == null ? {} : { scope: params.scope }),
+      ...(params.clientAppId == null
+        ? {}
+        : { clientAppId: params.clientAppId }),
     });
 
     await this.sessionsService.updateRefreshToken(
@@ -310,6 +314,39 @@ export class AuthService {
       throw new UnauthorizedException('Tenant is inactive');
     }
 
+    // First-party per-app sessions: re-check access and re-resolve the
+    // audience on every rotation instead of blindly re-stamping whatever was
+    // stored on the previous refresh token. This closes the window where a
+    // revoked app grant (or a changed/cleared app audience) would otherwise
+    // keep minting valid app-audience tokens for up to the refresh-token
+    // lifetime (7d).
+    //
+    // Transition: refresh tokens minted BEFORE `clientAppId` was added to the
+    // payload carry `appAudience` with no `clientAppId`. Those are treated as
+    // legacy here — re-stamp the stored audience, no `hasAccess` re-check —
+    // and age out naturally within the refresh lifetime as users re-login and
+    // receive `clientAppId`-bearing tokens instead.
+    let appAudience: string | undefined;
+    if (payload.oauth == null && payload.clientAppId != null) {
+      const hasAccess = await this.appAccessService.hasAccess(
+        currentSession.userId,
+        payload.clientAppId,
+      );
+      if (!hasAccess) {
+        await this.sessionsService.revokeFamily(
+          currentSession.familyId,
+          'app_access_revoked',
+        );
+        throw new UnauthorizedException('App access has been revoked');
+      }
+      appAudience = await this.resolveAppAudience(
+        currentSession.tenantId,
+        payload.clientAppId,
+      );
+    } else if (payload.oauth == null && payload.appAudience != null) {
+      appAudience = payload.appAudience;
+    }
+
     const refreshExpiresAt = this.tokenService.buildRefreshExpiryDate();
 
     const nextSession = await this.sessionsService.createEmpty({
@@ -336,11 +373,16 @@ export class AuthService {
             clientId: payload.oauth.clientId,
             scope: payload.oauth.scope,
           }),
-      // First-party per-app sessions keep their app audience across rotations
-      // too, so a refresh doesn't revert to the shared default (which the
-      // calling app would then reject).
-      ...(payload.oauth == null && payload.appAudience != null
-        ? { audience: payload.appAudience }
+      // First-party per-app sessions: re-resolved audience (fresh, see
+      // above) or the legacy stored value — never the raw stored value for a
+      // clientAppId-bearing token.
+      ...(payload.oauth == null && appAudience != null
+        ? { audience: appAudience }
+        : {}),
+      // Keep re-checking access on every subsequent rotation, not just the
+      // first one.
+      ...(payload.oauth == null && payload.clientAppId != null
+        ? { clientAppId: payload.clientAppId }
         : {}),
     });
 

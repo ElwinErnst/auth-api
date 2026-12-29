@@ -316,6 +316,7 @@ export class PasskeysService {
       roles: [membership.role],
       sessionId: session.id,
       ...(audience == null ? {} : { audience }),
+      ...(clientAppId == null ? {} : { clientAppId }),
     });
 
     await this.sessionsService.updateRefreshToken(

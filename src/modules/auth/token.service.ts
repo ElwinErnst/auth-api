@@ -73,6 +73,7 @@ export class TokenService {
     sessionId: string;
     oauth?: RefreshTokenOAuthClaims;
     appAudience?: string;
+    clientAppId?: string;
   }): Promise<string> {
     const payload: RefreshTokenPayload = {
       sub: params.userId,
@@ -83,6 +84,9 @@ export class TokenService {
       ...(params.appAudience == null
         ? {}
         : { appAudience: params.appAudience }),
+      ...(params.clientAppId == null
+        ? {}
+        : { clientAppId: params.clientAppId }),
     };
 
     return this.jwtService.signAsync(payload, {
@@ -106,6 +110,13 @@ export class TokenService {
     clientId?: string;
     /** Space-delimited OAuth scope (exposed as `scopes` in the access token). */
     scope?: string | null;
+    /**
+     * The ClientApp a first-party login targeted. Carried on the refresh
+     * token (alongside `appAudience` when the app has a dedicated audience)
+     * so `AuthService.refresh` can re-check app access and re-resolve the
+     * audience on every rotation. Ignored when `clientId` (OAuth) is set.
+     */
+    clientAppId?: string;
   }): Promise<TokenPair> {
     const scopes = params.scope ? params.scope.split(' ') : undefined;
     const accessToken = await this.signAccessToken({
@@ -125,6 +136,11 @@ export class TokenService {
       params.clientId == null &&
       params.audience != null &&
       params.audience !== this.jwtConfig.audience;
+    // Carried independently of `isFirstPartyAppAudience`: a login targeting an
+    // app with NO dedicated audience must still be re-checked on refresh, so
+    // `clientAppId` is stamped whenever the login targeted an app at all.
+    const isFirstPartyAppLogin =
+      params.clientId == null && params.clientAppId != null;
     const refreshToken = await this.signRefreshToken({
       userId: params.userId,
       tenantId: params.tenantId,
@@ -140,6 +156,7 @@ export class TokenService {
             },
           }),
       ...(isFirstPartyAppAudience ? { appAudience: params.audience } : {}),
+      ...(isFirstPartyAppLogin ? { clientAppId: params.clientAppId } : {}),
     });
 
     return {

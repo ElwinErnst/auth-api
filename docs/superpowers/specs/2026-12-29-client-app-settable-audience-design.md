@@ -138,8 +138,17 @@ case).
 ### 5. Mutability policy
 
 Changing/clearing an app's audience is allowed; document the blast radius: live
-access tokens carry the old `aud` and stop validating once it leaves the registry;
-refresh tokens carry `appAudience` and re-mint on next `/api/auth/refresh`.
+access tokens carry the old `aud` and stop validating once it leaves the registry.
+Refresh tokens carry `clientAppId` (the targeted app, not just its audience);
+`AuthService.refresh` re-runs `AppAccessService.hasAccess` and re-resolves the
+audience via `resolveAppAudience` on every rotation, instead of blindly
+re-stamping a stored value. So a revoked app grant fails the next refresh (the
+family is revoked), and a changed or cleared audience is picked up fresh on the
+next `/api/auth/refresh` — never re-stamped stale. Refresh tokens minted before
+this re-check existed carry the older `appAudience`-only shape (no
+`clientAppId`): those keep the pre-existing re-stamp-as-stored behavior and age
+out naturally within the refresh-token lifetime (7d) as users re-login and
+receive `clientAppId`-bearing tokens instead.
 
 ## What's left to the builder
 

@@ -203,6 +203,45 @@ describe('TokenService (RS256 access tokens)', () => {
       expect(refresh.appAudience).toBeUndefined();
     });
 
+    it('carries clientAppId on the refresh token (alongside appAudience) when the login targeted an app', async () => {
+      const pair = await service.generateTokenPair({
+        ...signParams,
+        audience: 'crm-interesados',
+        clientAppId: 'app-1',
+      });
+      const refresh = await service.verifyRefreshToken(pair.refreshToken);
+      expect(refresh.clientAppId).toBe('app-1');
+      expect(refresh.appAudience).toBe('crm-interesados');
+    });
+
+    it('carries clientAppId even when the targeted app has no dedicated audience', async () => {
+      const pair = await service.generateTokenPair({
+        ...signParams,
+        clientAppId: 'app-1',
+      });
+      const refresh = await service.verifyRefreshToken(pair.refreshToken);
+      expect(refresh.clientAppId).toBe('app-1');
+      expect(refresh.appAudience).toBeUndefined();
+    });
+
+    it('does not carry clientAppId when the login did not target an app', async () => {
+      const pair = await service.generateTokenPair(signParams);
+      const refresh = await service.verifyRefreshToken(pair.refreshToken);
+      expect(refresh.clientAppId).toBeUndefined();
+    });
+
+    it('never carries clientAppId on an OAuth-issued refresh token', async () => {
+      const pair = await service.generateTokenPair({
+        ...signParams,
+        audience: 'crm-mcp',
+        issuer: 'https://auth.example.com',
+        clientId: 'client-1',
+        scope: 'crm.read',
+      });
+      const refresh = await service.verifyRefreshToken(pair.refreshToken);
+      expect(refresh.clientAppId).toBeUndefined();
+    });
+
     it('verifyAccessToken accepts a registered per-app audience (so /me still works)', async () => {
       const token = await service.signAccessToken({
         ...signParams,
