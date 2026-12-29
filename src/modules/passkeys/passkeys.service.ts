@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
   UnauthorizedException,
@@ -18,6 +19,7 @@ import type {
   AuthenticatorTransportFuture,
   RegistrationResponseJSON,
 } from '@simplewebauthn/server';
+import { AppAccessService } from '../app-access/app-access.service';
 import { MembershipsService } from '../memberships/memberships.service';
 import { SessionAnomalyService } from '../session-anomaly/session-anomaly.service';
 import { SessionsService } from '../sessions/sessions.service';
@@ -57,6 +59,7 @@ export class PasskeysService {
     private readonly configService: ConfigService,
     private readonly anomalyService: SessionAnomalyService,
     private readonly authService: AuthService,
+    private readonly appAccessService: AppAccessService,
   ) {
     this.webauthn = this.configService.get<WebauthnConfig>('webauthn')!;
   }
@@ -263,6 +266,19 @@ export class PasskeysService {
 
     if (!tenant.isActive && membership.role !== 'OWNER') {
       throw new UnauthorizedException('Tenant is inactive');
+    }
+
+    if (clientAppId) {
+      // Mirrors AuthService.login: access control is separate from token
+      // shaping and applies regardless of whether the app has a dedicated
+      // audience.
+      const hasAccess = await this.appAccessService.hasAccess(
+        verifiedPasskey.userId,
+        clientAppId,
+      );
+      if (!hasAccess) {
+        throw new ForbiddenException('No access to this app');
+      }
     }
 
     const refreshExpiresAt = this.tokenService.buildRefreshExpiryDate();
