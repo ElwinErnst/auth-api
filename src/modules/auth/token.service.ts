@@ -2,6 +2,7 @@ import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { durationToMilliseconds } from '../../common/utils/duration.util';
+import { AcceptedAudiencesRegistry } from './accepted-audiences.registry';
 import { AccessTokenPayload } from './types/access-token-payload.type';
 import type { JwtConfig } from './types/jwt-config.type';
 import type {
@@ -17,6 +18,7 @@ export class TokenService {
   constructor(
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
+    private readonly acceptedAudiencesRegistry: AcceptedAudiencesRegistry,
   ) {
     this.jwtConfig = this.configService.get<JwtConfig>('jwt')!;
   }
@@ -71,6 +73,7 @@ export class TokenService {
     sessionId: string;
     oauth?: RefreshTokenOAuthClaims;
     appAudience?: string;
+    clientAppId?: string;
   }): Promise<string> {
     const payload: RefreshTokenPayload = {
       sub: params.userId,
@@ -81,6 +84,9 @@ export class TokenService {
       ...(params.appAudience == null
         ? {}
         : { appAudience: params.appAudience }),
+      ...(params.clientAppId == null
+        ? {}
+        : { clientAppId: params.clientAppId }),
     };
 
     return this.jwtService.signAsync(payload, {
@@ -104,6 +110,13 @@ export class TokenService {
     clientId?: string;
     /** Space-delimited OAuth scope (exposed as `scopes` in the access token). */
     scope?: string | null;
+    /**
+     * The ClientApp a first-party login targeted. Carried on the refresh
+     * token (alongside `appAudience` when the app has a dedicated audience)
+     * so `AuthService.refresh` can re-check app access and re-resolve the
+     * audience on every rotation. Ignored when `clientId` (OAuth) is set.
+     */
+    clientAppId?: string;
   }): Promise<TokenPair> {
     const scopes = params.scope ? params.scope.split(' ') : undefined;
     const accessToken = await this.signAccessToken({
@@ -123,6 +136,11 @@ export class TokenService {
       params.clientId == null &&
       params.audience != null &&
       params.audience !== this.jwtConfig.audience;
+    // Carried independently of `isFirstPartyAppAudience`: a login targeting an
+    // app with NO dedicated audience must still be re-checked on refresh, so
+    // `clientAppId` is stamped whenever the login targeted an app at all.
+    const isFirstPartyAppLogin =
+      params.clientId == null && params.clientAppId != null;
     const refreshToken = await this.signRefreshToken({
       userId: params.userId,
       tenantId: params.tenantId,
@@ -138,6 +156,7 @@ export class TokenService {
             },
           }),
       ...(isFirstPartyAppAudience ? { appAudience: params.audience } : {}),
+      ...(isFirstPartyAppLogin ? { clientAppId: params.clientAppId } : {}),
     });
 
     return {
@@ -156,12 +175,15 @@ export class TokenService {
           publicKey: this.jwtConfig.publicKey,
           algorithms: ['RS256'],
           issuer: this.jwtConfig.issuer,
-          audience: this.jwtConfig.acceptedAudiences,
         },
       );
 
       if (payload.type !== 'access') {
         throw new UnauthorizedException('Invalid token type');
+      }
+
+      if (!this.acceptedAudiencesRegistry.isAccepted(payload.aud)) {
+        throw new UnauthorizedException('Invalid access token');
       }
 
       return payload;

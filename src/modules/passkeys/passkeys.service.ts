@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
   UnauthorizedException,
@@ -18,6 +19,8 @@ import type {
   AuthenticatorTransportFuture,
   RegistrationResponseJSON,
 } from '@simplewebauthn/server';
+import { APP_ACCESS_DENIED_MESSAGE } from '../app-access/app-access.constants';
+import { AppAccessService } from '../app-access/app-access.service';
 import { MembershipsService } from '../memberships/memberships.service';
 import { SessionAnomalyService } from '../session-anomaly/session-anomaly.service';
 import { SessionsService } from '../sessions/sessions.service';
@@ -57,6 +60,7 @@ export class PasskeysService {
     private readonly configService: ConfigService,
     private readonly anomalyService: SessionAnomalyService,
     private readonly authService: AuthService,
+    private readonly appAccessService: AppAccessService,
   ) {
     this.webauthn = this.configService.get<WebauthnConfig>('webauthn')!;
   }
@@ -265,6 +269,23 @@ export class PasskeysService {
       throw new UnauthorizedException('Tenant is inactive');
     }
 
+    if (clientAppId) {
+      // Mirrors AuthService.login: access control is separate from token
+      // shaping and applies regardless of whether the app has a dedicated
+      // audience. Checked here (before session creation) so a denied app
+      // never gets a session or audit trail; resolveAppAudience itself still
+      // runs later below (after createEmpty/anomaly analyze), matching the
+      // pre-existing passkey flow it was already a part of — that ordering
+      // is intentional, not an oversight, and is unrelated to this gate.
+      const hasAccess = await this.appAccessService.hasAccess(
+        verifiedPasskey.userId,
+        clientAppId,
+      );
+      if (!hasAccess) {
+        throw new ForbiddenException(APP_ACCESS_DENIED_MESSAGE);
+      }
+    }
+
     const refreshExpiresAt = this.tokenService.buildRefreshExpiryDate();
 
     const session = await this.sessionsService.createEmpty({
@@ -295,6 +316,7 @@ export class PasskeysService {
       roles: [membership.role],
       sessionId: session.id,
       ...(audience == null ? {} : { audience }),
+      ...(clientAppId == null ? {} : { clientAppId }),
     });
 
     await this.sessionsService.updateRefreshToken(

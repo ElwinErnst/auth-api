@@ -14,4 +14,10 @@ export class CreateClientAppDto {
   @IsString()
   @MaxLength(500)
   description?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  @Matches(/^[a-z0-9][a-z0-9:_-]{1,254}$/)
+  audience?: string;
 }

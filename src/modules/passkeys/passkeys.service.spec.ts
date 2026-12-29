@@ -83,6 +83,10 @@ describe('PasskeysService WebAuthn invariants', () => {
       }),
     };
     const anomalies = { analyze: jest.fn() };
+    const authService = {
+      resolveAppAudience: jest.fn().mockResolvedValue(undefined),
+    };
+    const appAccess = { hasAccess: jest.fn().mockResolvedValue(true) };
     const service = new PasskeysService(
       passkeyRepository as never,
       challengeRepository as never,
@@ -101,9 +105,8 @@ describe('PasskeysService WebAuthn invariants', () => {
         }),
       } as never,
       anomalies as never,
-      {
-        resolveAppAudience: jest.fn().mockResolvedValue(undefined),
-      } as never,
+      authService as never,
+      appAccess as never,
     );
     return {
       service,
@@ -115,6 +118,8 @@ describe('PasskeysService WebAuthn invariants', () => {
       sessions,
       tokens,
       anomalies,
+      authService,
+      appAccess,
     };
   }
 
@@ -468,5 +473,158 @@ describe('PasskeysService WebAuthn invariants', () => {
         lock: { mode: 'pessimistic_write' },
       }),
     );
+  });
+
+  it('rejects authentication-finish with a clientAppId the user has no active app_membership for', async () => {
+    const { service, challengeRepository, passkeyRepository, appAccess } =
+      createService();
+    appAccess.hasAccess.mockResolvedValue(false);
+    const passkey = {
+      id: 'passkey-id',
+      userId: 'user-id',
+      credentialId: Buffer.from('credential'),
+      publicKey: Buffer.from('key'),
+      counter: '1',
+      transports: [],
+    };
+    passkeyRepository.findOne.mockResolvedValue(passkey);
+    const transactionalChallenges = {
+      findOne: jest
+        .fn()
+        .mockResolvedValue({ ...challenge, kind: 'authentication' }),
+      remove: jest.fn(),
+    };
+    const transactionalPasskeys = {
+      findOne: jest.fn().mockResolvedValue(passkey),
+      save: jest.fn().mockImplementation(async (value) => value),
+    };
+    const manager = {
+      query: jest.fn(),
+      getRepository: jest
+        .fn()
+        .mockReturnValueOnce(transactionalChallenges)
+        .mockReturnValueOnce(transactionalPasskeys),
+    };
+    challengeRepository.manager.transaction.mockImplementation(
+      async (work: (manager: unknown) => unknown) => work(manager),
+    );
+    jest.mocked(verifyAuthenticationResponse).mockResolvedValue({
+      verified: true,
+      authenticationInfo: { newCounter: 2 },
+    } as never);
+
+    await expect(
+      service.authenticationFinish(
+        authResponse() as never,
+        'tenant',
+        undefined,
+        'app-1',
+      ),
+    ).rejects.toThrow('No access to this app');
+
+    expect(appAccess.hasAccess).toHaveBeenCalledWith('user-id', 'app-1');
+  });
+
+  it('succeeds and stamps the app audience when the user has an active app grant', async () => {
+    const { service, challengeRepository, passkeyRepository, appAccess, authService } =
+      createService();
+    authService.resolveAppAudience.mockResolvedValue('crm-interesados');
+    const passkey = {
+      id: 'passkey-id',
+      userId: 'user-id',
+      credentialId: Buffer.from('credential'),
+      publicKey: Buffer.from('key'),
+      counter: '1',
+      transports: [],
+    };
+    passkeyRepository.findOne.mockResolvedValue(passkey);
+    const transactionalChallenges = {
+      findOne: jest
+        .fn()
+        .mockResolvedValue({ ...challenge, kind: 'authentication' }),
+      remove: jest.fn(),
+    };
+    const transactionalPasskeys = {
+      findOne: jest.fn().mockResolvedValue(passkey),
+      save: jest.fn().mockImplementation(async (value) => value),
+    };
+    const manager = {
+      query: jest.fn(),
+      getRepository: jest
+        .fn()
+        .mockReturnValueOnce(transactionalChallenges)
+        .mockReturnValueOnce(transactionalPasskeys),
+    };
+    challengeRepository.manager.transaction.mockImplementation(
+      async (work: (manager: unknown) => unknown) => work(manager),
+    );
+    jest.mocked(verifyAuthenticationResponse).mockResolvedValue({
+      verified: true,
+      authenticationInfo: { newCounter: 2 },
+    } as never);
+
+    const result = await service.authenticationFinish(
+      authResponse() as never,
+      'tenant',
+      undefined,
+      'app-1',
+    );
+
+    expect(appAccess.hasAccess).toHaveBeenCalledWith('user-id', 'app-1');
+    expect(authService.resolveAppAudience).toHaveBeenCalledWith(
+      'tenant-id',
+      'app-1',
+    );
+    expect(result).toEqual(
+      expect.objectContaining({ accessToken: 'access' }),
+    );
+  });
+
+  it('does not consult app-access when authentication-finish has no clientAppId', async () => {
+    // Regression guard mirroring auth.service.spec.ts's equivalent assertion
+    // for password login: without a clientAppId there is no app to check
+    // access for, so hasAccess must not be called. The other passkey tests
+    // above default appAccess.hasAccess to true, which would mask a
+    // regression that called hasAccess unconditionally — this test doesn't
+    // rely on that default at all.
+    const { service, challengeRepository, passkeyRepository, appAccess } =
+      createService();
+    const passkey = {
+      id: 'passkey-id',
+      userId: 'user-id',
+      credentialId: Buffer.from('credential'),
+      publicKey: Buffer.from('key'),
+      counter: '1',
+      transports: [],
+    };
+    passkeyRepository.findOne.mockResolvedValue(passkey);
+    const transactionalChallenges = {
+      findOne: jest
+        .fn()
+        .mockResolvedValue({ ...challenge, kind: 'authentication' }),
+      remove: jest.fn(),
+    };
+    const transactionalPasskeys = {
+      findOne: jest.fn().mockResolvedValue(passkey),
+      save: jest.fn().mockImplementation(async (value) => value),
+    };
+    const manager = {
+      query: jest.fn(),
+      getRepository: jest
+        .fn()
+        .mockReturnValueOnce(transactionalChallenges)
+        .mockReturnValueOnce(transactionalPasskeys),
+    };
+    challengeRepository.manager.transaction.mockImplementation(
+      async (work: (manager: unknown) => unknown) => work(manager),
+    );
+    jest.mocked(verifyAuthenticationResponse).mockResolvedValue({
+      verified: true,
+      authenticationInfo: { newCounter: 2 },
+    } as never);
+
+    await service.authenticationFinish(authResponse() as never, 'tenant');
+
+    expect(appAccess.hasAccess).not.toHaveBeenCalled();
   });
 });

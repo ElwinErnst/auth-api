@@ -14,6 +14,10 @@ import { ServiceAccount } from './service-account.entity';
 
 @Entity('client_apps')
 @Index('UQ_client_apps_tenant_slug', ['tenantId', 'slug'], { unique: true })
+@Index('UQ_client_apps_audience', ['audience'], {
+  unique: true,
+  where: '"audience" IS NOT NULL',
+})
 export class ClientApp {
   @PrimaryGeneratedColumn('uuid')
   id!: string;

@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { forwardRef, Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { BillingMeteringService } from '../../common/modules/billing-metering/billing-metering.service';
 import { AuthModule } from '../auth/auth.module';
@@ -16,7 +16,9 @@ import { SecretRotationCron } from './secret-rotation.cron';
     TypeOrmModule.forFeature([ClientApp, ServiceAccount, Environment]),
     TenantsModule,
     EntitlementsModule,
-    AuthModule,
+    // Closes the AuthModule -> AppAccessModule -> IntegrationsModule ->
+    // AuthModule cycle introduced by per-app login access enforcement.
+    forwardRef(() => AuthModule),
   ],
   controllers: [IntegrationsController],
   providers: [IntegrationsService, BillingMeteringService, SecretRotationCron],

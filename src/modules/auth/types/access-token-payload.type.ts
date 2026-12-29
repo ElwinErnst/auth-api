@@ -11,4 +11,6 @@ export type AccessTokenPayload = {
   /** OAuth client the token was issued to (authorization-code flow). */
   clientId?: string;
   type: 'access';
+  /** Standard JWT audience claim, populated by jsonwebtoken on verify. */
+  aud?: string | string[];
 };
