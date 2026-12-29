@@ -1,6 +1,11 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import {
+  ForbiddenException,
+  Injectable,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { AppAccessService } from '../app-access/app-access.service';
 import { ClientApp } from '../integrations/entities/client-app.entity';
 import { EntitlementsService } from '../entitlements/entitlements.service';
 import { MembershipsService } from '../memberships/memberships.service';
@@ -37,6 +42,7 @@ export class AuthService {
     private readonly auditService: AuditService,
     @InjectRepository(ClientApp)
     private readonly clientAppsRepository: Repository<ClientApp>,
+    private readonly appAccessService: AppAccessService,
   ) {}
 
   /**
@@ -59,11 +65,29 @@ export class AuthService {
     if (!app) {
       throw new UnauthorizedException('Invalid client app for this tenant');
     }
+    if (!app.isActive) {
+      // Inactive apps keep no dedicated audience: the active-only audience
+      // verify registry (Task 1) would reject it, so fall back to the shared
+      // default instead of minting a token the app itself can't present.
+      return undefined;
+    }
     return app.audience ?? undefined;
   }
 
   async login(dto: LoginDto, context?: AuthContext): Promise<TokenPair> {
     const { user, membership } = await this.authenticate(dto);
+
+    if (dto.clientAppId) {
+      // Access control is separate from token shaping: this applies whether
+      // or not the app has a dedicated audience.
+      const hasAccess = await this.appAccessService.hasAccess(
+        user.id,
+        dto.clientAppId,
+      );
+      if (!hasAccess) {
+        throw new ForbiddenException('No access to this app');
+      }
+    }
 
     const audience = await this.resolveAppAudience(
       membership.tenantId,

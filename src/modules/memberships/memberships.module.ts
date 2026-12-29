@@ -10,7 +10,15 @@ import { MembershipsService } from './memberships.service';
   imports: [
     TypeOrmModule.forFeature([TenantMembership]),
     forwardRef(() => UsersModule),
-    TenantsModule,
+    // Was a plain (non-forwardRef) reference. TenantsModule already wraps its
+    // own import of MembershipsModule in forwardRef, but Node's circular
+    // require only tolerates a one-sided forwardRef as long as the other
+    // module happens to finish loading first. Introducing the
+    // AuthModule -> AppAccessModule -> IntegrationsModule -> AuthModule cycle
+    // (per-app login access enforcement) changed module load order enough to
+    // flip that, so TenantsModule was captured as `undefined` here. Making
+    // both sides forwardRef is the correct, order-independent fix.
+    forwardRef(() => TenantsModule),
   ],
   controllers: [MembershipsController],
   providers: [MembershipsService],

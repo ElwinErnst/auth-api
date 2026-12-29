@@ -1,6 +1,7 @@
-import { Module } from '@nestjs/common';
+import { forwardRef, Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { AppAccessModule } from '../app-access/app-access.module';
 import { ClientApp } from '../integrations/entities/client-app.entity';
 import { EntitlementsModule } from '../entitlements/entitlements.module';
 import { MembershipsModule } from '../memberships/memberships.module';
@@ -28,6 +29,9 @@ import { TokenService } from './token.service';
     SessionsModule,
     SessionAnomalyModule,
     AuditModule,
+    // AppAccessModule -> IntegrationsModule -> AuthModule, so importing it
+    // here directly closes a cycle back to this module.
+    forwardRef(() => AppAccessModule),
   ],
   controllers: [AuthController, JwksController],
   providers: [

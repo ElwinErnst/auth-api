@@ -1,4 +1,4 @@
-import { UnauthorizedException } from '@nestjs/common';
+import { ForbiddenException, UnauthorizedException } from '@nestjs/common';
 import { AuthService } from './auth.service';
 
 type Mocked<T> = { [K in keyof T]: jest.Mock };
@@ -41,6 +41,7 @@ describe('AuthService', () => {
   let anomalyService: Mocked<{ analyze: unknown }>;
   let auditService: Mocked<{ emit: unknown }>;
   let clientAppsRepository: Mocked<{ findOne: unknown }>;
+  let appAccessService: Mocked<{ hasAccess: unknown }>;
   let service: AuthService;
 
   beforeEach(() => {
@@ -76,6 +77,7 @@ describe('AuthService', () => {
     anomalyService = { analyze: jest.fn().mockResolvedValue({}) };
     auditService = { emit: jest.fn().mockResolvedValue(undefined) };
     clientAppsRepository = { findOne: jest.fn().mockResolvedValue(null) };
+    appAccessService = { hasAccess: jest.fn().mockResolvedValue(true) };
 
     service = new AuthService(
       usersService as never,
@@ -88,6 +90,7 @@ describe('AuthService', () => {
       anomalyService as never,
       auditService as never,
       clientAppsRepository as never,
+      appAccessService as never,
     );
   });
 
@@ -114,6 +117,9 @@ describe('AuthService', () => {
           resourceId: 'session-1',
         }),
       );
+      // No clientAppId was requested: app-access is not even consulted
+      // (regression guard — backward compatible with pre-app-access logins).
+      expect(appAccessService.hasAccess).not.toHaveBeenCalled();
     });
 
     it('pays a dummy bcrypt verification for unknown emails', async () => {
@@ -135,6 +141,7 @@ describe('AuthService', () => {
         id: 'app-1',
         tenantId: 'tenant-1',
         audience: 'crm-interesados',
+        isActive: true,
       });
 
       await service.login({
@@ -144,6 +151,12 @@ describe('AuthService', () => {
         clientAppId: 'app-1',
       });
 
+      // App access is checked regardless of audience shaping (access control
+      // ≠ token shaping).
+      expect(appAccessService.hasAccess).toHaveBeenCalledWith(
+        'user-1',
+        'app-1',
+      );
       // Scoped by the resolved tenant (BOLA-safe).
       expect(clientAppsRepository.findOne).toHaveBeenCalledWith({
         where: { id: 'app-1', tenantId: 'tenant-1' },
@@ -158,6 +171,7 @@ describe('AuthService', () => {
         id: 'app-1',
         tenantId: 'tenant-1',
         audience: null,
+        isActive: true,
       });
 
       await service.login({
@@ -167,6 +181,33 @@ describe('AuthService', () => {
         clientAppId: 'app-1',
       });
 
+      expect(tokenService.generateTokenPair).toHaveBeenCalledWith(
+        expect.not.objectContaining({ audience: expect.anything() }),
+      );
+    });
+
+    it('falls back to the default audience when the targeted app is inactive', async () => {
+      clientAppsRepository.findOne.mockResolvedValue({
+        id: 'app-1',
+        tenantId: 'tenant-1',
+        audience: 'crm-interesados',
+        isActive: false,
+      });
+
+      await service.login({
+        email: 'a@b.com',
+        password: 'secret1',
+        tenantSlug: 'acme',
+        clientAppId: 'app-1',
+      });
+
+      // Access is unaffected by the app's active flag — only audience
+      // shaping is (an inactive app's audience would be rejected by the
+      // active-only verify registry).
+      expect(appAccessService.hasAccess).toHaveBeenCalledWith(
+        'user-1',
+        'app-1',
+      );
       expect(tokenService.generateTokenPair).toHaveBeenCalledWith(
         expect.not.objectContaining({ audience: expect.anything() }),
       );
@@ -183,6 +224,32 @@ describe('AuthService', () => {
           clientAppId: 'app-of-another-tenant',
         }),
       ).rejects.toThrow(UnauthorizedException);
+      expect(sessionsService.createEmpty).not.toHaveBeenCalled();
+      expect(tokenService.generateTokenPair).not.toHaveBeenCalled();
+    });
+
+    it('throws ForbiddenException when the user has no active app_membership for the requested app', async () => {
+      appAccessService.hasAccess.mockResolvedValue(false);
+      clientAppsRepository.findOne.mockResolvedValue({
+        id: 'app-1',
+        tenantId: 'tenant-1',
+        audience: 'crm-interesados',
+        isActive: true,
+      });
+
+      await expect(
+        service.login({
+          email: 'a@b.com',
+          password: 'secret1',
+          tenantSlug: 'acme',
+          clientAppId: 'app-1',
+        }),
+      ).rejects.toThrow(ForbiddenException);
+
+      expect(appAccessService.hasAccess).toHaveBeenCalledWith(
+        'user-1',
+        'app-1',
+      );
       expect(sessionsService.createEmpty).not.toHaveBeenCalled();
       expect(tokenService.generateTokenPair).not.toHaveBeenCalled();
     });
