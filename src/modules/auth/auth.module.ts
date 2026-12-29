@@ -9,6 +9,7 @@ import { AuditModule } from '../audit/audit.module';
 import { SessionsModule } from '../sessions/sessions.module';
 import { TenantsModule } from '../tenants/tenants.module';
 import { UsersModule } from '../users/users.module';
+import { AcceptedAudiencesRegistry } from './accepted-audiences.registry';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { JwksController } from './jwks.controller';
@@ -29,7 +30,18 @@ import { TokenService } from './token.service';
     AuditModule,
   ],
   controllers: [AuthController, JwksController],
-  providers: [AuthService, TokenService, PasswordService, JwtAccessStrategy],
-  exports: [AuthService, TokenService, PasswordService],
+  providers: [
+    AuthService,
+    TokenService,
+    PasswordService,
+    JwtAccessStrategy,
+    AcceptedAudiencesRegistry,
+  ],
+  exports: [
+    AuthService,
+    TokenService,
+    PasswordService,
+    AcceptedAudiencesRegistry,
+  ],
 })
 export class AuthModule {}

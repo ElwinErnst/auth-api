@@ -2,6 +2,7 @@ import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { durationToMilliseconds } from '../../common/utils/duration.util';
+import { AcceptedAudiencesRegistry } from './accepted-audiences.registry';
 import { AccessTokenPayload } from './types/access-token-payload.type';
 import type { JwtConfig } from './types/jwt-config.type';
 import type {
@@ -17,6 +18,7 @@ export class TokenService {
   constructor(
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
+    private readonly acceptedAudiencesRegistry: AcceptedAudiencesRegistry,
   ) {
     this.jwtConfig = this.configService.get<JwtConfig>('jwt')!;
   }
@@ -156,12 +158,15 @@ export class TokenService {
           publicKey: this.jwtConfig.publicKey,
           algorithms: ['RS256'],
           issuer: this.jwtConfig.issuer,
-          audience: this.jwtConfig.acceptedAudiences,
         },
       );
 
       if (payload.type !== 'access') {
         throw new UnauthorizedException('Invalid token type');
+      }
+
+      if (!this.acceptedAudiencesRegistry.isAccepted(payload.aud)) {
+        throw new UnauthorizedException('Invalid access token');
       }
 
       return payload;

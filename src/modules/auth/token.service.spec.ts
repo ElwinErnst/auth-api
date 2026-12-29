@@ -2,8 +2,29 @@ import { generateKeyPairSync } from 'crypto';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import * as jwt from 'jsonwebtoken';
+import { DataSource, Repository } from 'typeorm';
+import { AcceptedAudiencesRegistry } from './accepted-audiences.registry';
+import { ClientApp } from '../integrations/entities/client-app.entity';
 import { TokenService } from './token.service';
 import type { JwtConfig } from './types/jwt-config.type';
+
+/** Builds a registry with its LISTEN wiring untouched (tests call refresh() directly). */
+function makeAcceptedAudiencesRegistry(
+  jwtConfig: JwtConfig,
+  activeAppAudiences: string[] = [],
+): AcceptedAudiencesRegistry {
+  const configService = {
+    get: jest.fn().mockReturnValue(jwtConfig),
+  } as unknown as ConfigService;
+  const repository = {
+    find: jest
+      .fn()
+      .mockResolvedValue(activeAppAudiences.map((audience) => ({ audience }))),
+  } as unknown as Repository<ClientApp>;
+  const dataSource = {} as unknown as DataSource;
+
+  return new AcceptedAudiencesRegistry(repository, configService, dataSource);
+}
 
 // Decode a JWT protected header without trusting the service under test.
 function decodeProtectedHeader(token: string): Record<string, unknown> {
@@ -26,7 +47,7 @@ describe('TokenService (RS256 access tokens)', () => {
     sessionId: 'session-xyz',
   };
 
-  beforeAll(() => {
+  beforeAll(async () => {
     const { privateKey, publicKey } = generateKeyPairSync('rsa', {
       modulusLength: 2048,
       publicKeyEncoding: { type: 'spki', format: 'pem' },
@@ -50,7 +71,15 @@ describe('TokenService (RS256 access tokens)', () => {
       get: jest.fn().mockReturnValue(jwtConfig),
     } as unknown as ConfigService;
 
-    service = new TokenService(new JwtService(), configService);
+    // 'crm-app-dynamic' is NOT in the static acceptedAudiences list; it only
+    // becomes acceptable through the registry's DB-backed refresh(), proving
+    // the verify path consults the live registry rather than static config.
+    const registry = makeAcceptedAudiencesRegistry(jwtConfig, [
+      'crm-app-dynamic',
+    ]);
+    await registry.refresh();
+
+    service = new TokenService(new JwtService(), configService, registry);
   });
 
   it('signs with a protected header carrying alg:RS256 and the configured kid', async () => {
@@ -178,6 +207,15 @@ describe('TokenService (RS256 access tokens)', () => {
       const token = await service.signAccessToken({
         ...signParams,
         audience: 'crm-interesados',
+      });
+      const payload = await service.verifyAccessToken(token);
+      expect(payload.sub).toBe('user-123');
+    });
+
+    it('verifyAccessToken accepts an audience registered only via AcceptedAudiencesRegistry (not in static acceptedAudiences)', async () => {
+      const token = await service.signAccessToken({
+        ...signParams,
+        audience: 'crm-app-dynamic',
       });
       const payload = await service.verifyAccessToken(token);
       expect(payload.sub).toBe('user-123');
