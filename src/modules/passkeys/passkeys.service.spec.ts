@@ -579,4 +579,52 @@ describe('PasskeysService WebAuthn invariants', () => {
       expect.objectContaining({ accessToken: 'access' }),
     );
   });
+
+  it('does not consult app-access when authentication-finish has no clientAppId', async () => {
+    // Regression guard mirroring auth.service.spec.ts's equivalent assertion
+    // for password login: without a clientAppId there is no app to check
+    // access for, so hasAccess must not be called. The other passkey tests
+    // above default appAccess.hasAccess to true, which would mask a
+    // regression that called hasAccess unconditionally — this test doesn't
+    // rely on that default at all.
+    const { service, challengeRepository, passkeyRepository, appAccess } =
+      createService();
+    const passkey = {
+      id: 'passkey-id',
+      userId: 'user-id',
+      credentialId: Buffer.from('credential'),
+      publicKey: Buffer.from('key'),
+      counter: '1',
+      transports: [],
+    };
+    passkeyRepository.findOne.mockResolvedValue(passkey);
+    const transactionalChallenges = {
+      findOne: jest
+        .fn()
+        .mockResolvedValue({ ...challenge, kind: 'authentication' }),
+      remove: jest.fn(),
+    };
+    const transactionalPasskeys = {
+      findOne: jest.fn().mockResolvedValue(passkey),
+      save: jest.fn().mockImplementation(async (value) => value),
+    };
+    const manager = {
+      query: jest.fn(),
+      getRepository: jest
+        .fn()
+        .mockReturnValueOnce(transactionalChallenges)
+        .mockReturnValueOnce(transactionalPasskeys),
+    };
+    challengeRepository.manager.transaction.mockImplementation(
+      async (work: (manager: unknown) => unknown) => work(manager),
+    );
+    jest.mocked(verifyAuthenticationResponse).mockResolvedValue({
+      verified: true,
+      authenticationInfo: { newCounter: 2 },
+    } as never);
+
+    await service.authenticationFinish(authResponse() as never, 'tenant');
+
+    expect(appAccess.hasAccess).not.toHaveBeenCalled();
+  });
 });

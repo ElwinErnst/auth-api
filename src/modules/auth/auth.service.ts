@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { APP_ACCESS_DENIED_MESSAGE } from '../app-access/app-access.constants';
 import { AppAccessService } from '../app-access/app-access.service';
 import { ClientApp } from '../integrations/entities/client-app.entity';
 import { EntitlementsService } from '../entitlements/entitlements.service';
@@ -85,7 +86,7 @@ export class AuthService {
         dto.clientAppId,
       );
       if (!hasAccess) {
-        throw new ForbiddenException('No access to this app');
+        throw new ForbiddenException(APP_ACCESS_DENIED_MESSAGE);
       }
     }
 

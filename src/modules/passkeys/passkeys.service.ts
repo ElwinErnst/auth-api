@@ -19,6 +19,7 @@ import type {
   AuthenticatorTransportFuture,
   RegistrationResponseJSON,
 } from '@simplewebauthn/server';
+import { APP_ACCESS_DENIED_MESSAGE } from '../app-access/app-access.constants';
 import { AppAccessService } from '../app-access/app-access.service';
 import { MembershipsService } from '../memberships/memberships.service';
 import { SessionAnomalyService } from '../session-anomaly/session-anomaly.service';
@@ -271,13 +272,17 @@ export class PasskeysService {
     if (clientAppId) {
       // Mirrors AuthService.login: access control is separate from token
       // shaping and applies regardless of whether the app has a dedicated
-      // audience.
+      // audience. Checked here (before session creation) so a denied app
+      // never gets a session or audit trail; resolveAppAudience itself still
+      // runs later below (after createEmpty/anomaly analyze), matching the
+      // pre-existing passkey flow it was already a part of — that ordering
+      // is intentional, not an oversight, and is unrelated to this gate.
       const hasAccess = await this.appAccessService.hasAccess(
         verifiedPasskey.userId,
         clientAppId,
       );
       if (!hasAccess) {
-        throw new ForbiddenException('No access to this app');
+        throw new ForbiddenException(APP_ACCESS_DENIED_MESSAGE);
       }
     }
 
